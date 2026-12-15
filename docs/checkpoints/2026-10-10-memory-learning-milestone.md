@@ -52,7 +52,7 @@ friction direction and Newton's second law, without inferring general ability.
 Generic 2+2 used zero MCP calls. Native-event verifier returned PASS.
 
 Local synthetic evidence only:
-C:/Users/feng/AppData/Local/CogniVaultSynthetic/20261010/learning1/
+%LOCALAPPDATA%/CogniVaultSynthetic/20261010/learning1/
 - candidate-lifecycle.json: original recent learning -> pending -> admin review ->
   Memory v1; a separate historical candidate remains pending.
 - learning-host-events.log / generic-host-events.log: actual native CLI events.
