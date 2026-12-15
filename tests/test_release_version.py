@@ -91,5 +91,5 @@ def test_lockfile_matches_source_candidate_version() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     package = next(item for item in lock["package"] if item["name"] == project["name"])
-    assert project["version"] == "0.9.1"
+    assert project["version"] == "0.10.0"
     assert package["version"] == project["version"]

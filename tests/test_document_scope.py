@@ -57,16 +57,18 @@ def test_adapter_and_gateway_strict_scope(scoped, kwargs):
         assert error.value.code == "INVALID_ARGUMENT"
 
 
-def test_scoping_cannot_bypass_global_capacity(scoped):
+def test_large_catalog_counts_only_in_scope_before_pagination(scoped):
     store, gateway, a, _ = scoped
-    # Existing chunk splitting contract; 999 pages per document, >2048 overall.
     for marker in ("C", "D", "E"):
         store.ingest_documents([DocumentInput(marker, "text/plain", ("\f".join(["needle " + marker] * 700)).encode())])
-    for kwargs in ({}, {"source_ids": [a]}, {"page_range": [999, 999]},
-                   {"source_ids": [a], "page_range": [1, 1]}):
-        with pytest.raises(GatewayError) as error:
-            gateway.search_documents("needle", **kwargs)
-        assert error.value.code == "PAYLOAD_TOO_LARGE"
+    page = gateway.search_documents("needle", limit=2, offset=1000)
+    assert (page["total"], page["has_more"], len(page["results"])) == (2105, True, 2)
+    last = gateway.search_documents("needle", limit=2, offset=2104)
+    assert (last["total"], last["has_more"], len(last["results"])) == (2105, False, 1)
+    assert gateway.search_documents("needle", source_ids=[a])["total"] == 3
+    assert gateway.search_documents("needle", page_range=[999, 999])["total"] == 0
+    assert gateway.search_documents("needle", source_ids=[a], page_range=[1, 1])["total"] == 1
+    assert gateway.search_documents("needle", page_range=[700, 700])["total"] == 3
 
 
 def test_inclusive_maximum_physical_page(scoped):

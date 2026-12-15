@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "fixture_revision": "zh-holdout-1",
+  "suite": "zh-holdout",
+  "authorship": "Synthetic Chinese questions and Gold authored independently before retrieval. No development examples.",
+  "seed": 15,
+  "order": [
+    "zh-01",
+    "zh-02",
+    "zh-03",
+    "zh-04",
+    "zh-05",
+    "zh-06",
+    "zh-07",
+    "zh-08",
+    "zh-09",
+    "zh-10",
+    "zh-11",
+    "zh-12"
+  ],
+  "limit": 10,
+  "warm_samples": 5,
+  "profiles": [
+    "default"
+  ],
+  "units": {
+    "study": "file"
+  },
+  "candidates": {
+    "study": [
+      {
+        "id": "study:bubble.md",
+        "text": "测量杯内的气泡会让排水法测得的体积偏大。读数前须赶走气泡。"
+      },
+      {
+        "id": "study:boiling.md",
+        "text": "液体沸腾时，气泡在上升过程中逐渐变大，温度保持不变。"
+      },
+      {
+        "id": "study:median.md",
+        "text": "求中位数要先将数据排序。数据个数为偶数时，中位数取中间两项的平均数。"
+      },
+      {
+        "id": "study:mean.md",
+        "text": "算术平均数等于全部数据的总和除以数据个数，容易受极端值影响。"
+      },
+      {
+        "id": "study:rain.md",
+        "text": "地形雨多出现在迎风坡。水汽随气流抬升，冷却凝结，形成降水。"
+      },
+      {
+        "id": "study:shadow.md",
+        "text": "背风坡的气流下沉增温，降水少，形成雨影区。"
+      },
+      {
+        "id": "study:root.md",
+        "text": "二次根式的被开方数必须非负，零也符合条件。"
+      },
+      {
+        "id": "study:square.md",
+        "text": "实数的平方一定非负。正数有两个平方根，二者互为相反数。"
+      },
+      {
+        "id": "study:spring.md",
+        "text": "弹簧测力计使用前应调零，并检查指针能否自由移动。"
+      },
+      {
+        "id": "study:extension.md",
+        "text": "在弹性限度内，弹簧的伸长量与所受拉力成正比。"
+      },
+      {
+        "id": "study:wheel.md",
+        "text": "定滑轮可以改变拉力的方向，理想情况下不省力。"
+      },
+      {
+        "id": "study:pulley.md",
+        "text": "理想动滑轮能省一半力，但需要拉动更长的绳子。"
+      },
+      {
+        "id": "study:slope.md",
+        "text": "直线的斜率等于纵坐标的变化量除以横坐标的变化量。"
+      },
+      {
+        "id": "study:vertical.md",
+        "text": "垂直于横轴的直线斜率不存在，因为横坐标的变化量为零。"
+      },
+      {
+        "id": "study:leaf.md",
+        "text": "叶片表面的气孔是植物蒸腾失水的主要通道。"
+      },
+      {
+        "id": "study:stem.md",
+        "text": "植物茎内的导管负责运送水和无机盐。"
+      }
+    ]
+  }
+}

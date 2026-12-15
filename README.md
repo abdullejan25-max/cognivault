@@ -21,6 +21,8 @@ CogniVault 让 AI 助手查阅本机的教材、错题和聊天记录，也能�
 
 资料放在你指定的本地目录。AI 助手负责理解问题、整理答案；CogniVault 负责检查权限、查找资料和保存记录。
 
+**Windows 安装选项**　双击 `install.cmd` 配置当前项目。希望在不同目录下启动同一份 CogniVault，可以双击 `install-user.cmd`。后者将只读服务注册到当前用户的 Codex，首次使用空白配置。请先阅读[访问范围和断开方式](docs/installation.md#跨目录使用)。Hermes 和 WorkBuddy 只生成接入示例。
+
 ## 能做什么
 
 - **查教材和文档**：搜索接入的资料，查看 PDF 原页，需要时识别扫描页中的文字。
@@ -80,7 +82,7 @@ uv run --no-sync --project <repository-path> python -m cognivault.transports.mcp
 
 ## 按需添加组件
 
-- **教材搜索**：另行安装 Node.js 和 QMD，在本地配置中指定资料目录、集合和索引位置。
+- **教材搜索**可使用 Node.js 和 QMD，在本地配置中指定资料目录、集合和索引位置。也支持对少量指定笔记启用[本地中文语义检索](docs/semantic-study.md)，需要另装模型，默认关闭。
 - **扫描件识别**：安装 Tesseract 和所需语言数据，再安装 Python 扩展：
 
   ```shell
@@ -116,7 +118,7 @@ uv sync --project . --no-editable --reinstall-package cognivault
 
 ## 版本与文档
 
-当前正式版本是 [v0.9.1](https://github.com/abdullejan25-max/cognivault/releases/tag/v0.9.1)，修复了并发保存记忆时的偶发报错。完整变更见[发行说明](docs/releases/v0.9.1.md)。
+当前正式版本是 [v0.10.0](https://github.com/abdullejan25-max/cognivault/releases/tag/v0.10.0)，新增跨客户端学习检索、引文核对和 Windows 用户级安装。完整变更见[发行说明](docs/releases/v0.10.0.md)。
 
 - [项目进展与已知限制](docs/current-state.md)
 - [架构说明](docs/architecture.md)

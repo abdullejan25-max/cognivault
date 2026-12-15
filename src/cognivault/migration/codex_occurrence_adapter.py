@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import re
 
+from ._codex_jsonl import RECORD_TYPES, decode_line
 from .history_occurrence import HistoryOccurrenceBlock, ImportedHistoryOccurrence
-from .codex_jsonl_spans import JSONLRecordSpan
+from .codex_jsonl_spans import JSONLRecordSpan, MAX_RAW_LINE_BYTES as _MAX_LINE_BYTES
 
 
-_MAX_LINE_BYTES = 16 * 1024 * 1024
 _MAX_CONTENT_BLOCKS = 10_000
 _MAX_ID_CHARS = 4096
 _MAX_TIMESTAMP_CHARS = 128
 _HEX_256 = re.compile(r"[0-9a-f]{64}\Z")
-_RECORD_TYPES = frozenset({"session_meta", "event_msg", "response_item", "turn_context", "compacted"})
 _TEXT_BLOCK_TYPES = frozenset({"input_text", "output_text"})
 _OPAQUE_BLOCK_TYPES = frozenset({"input_image", "input_audio"})
 
@@ -25,19 +23,6 @@ class CodexOccurrenceParseError(ValueError):
     def __init__(self, code: str):
         self.code = code
         super().__init__(f"Codex occurrence parse failed ({code})")
-
-
-class _DuplicateJSONKey(ValueError):
-    pass
-
-
-def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise _DuplicateJSONKey
-        result[key] = value
-    return result
 
 
 def _is_safe_string(value: object, *, maximum: int) -> bool:
@@ -73,18 +58,15 @@ def parse_codex_occurrence_line(
                 or source_byte_end - source_byte_start != len(raw_line)
             )):
         raise CodexOccurrenceParseError("invalid_provenance")
-    try:
-        record = json.loads(raw_line, object_pairs_hook=_reject_duplicate_json_keys)
-    except _DuplicateJSONKey:
-        raise CodexOccurrenceParseError("duplicate_json_key") from None
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
-        raise CodexOccurrenceParseError("malformed_json") from None
+    record, error = decode_line(raw_line)
+    if error:
+        raise CodexOccurrenceParseError(error)
     if not isinstance(record, dict):
         raise CodexOccurrenceParseError("unsupported_record")
 
     envelope = record.get("type")
     payload = record.get("payload")
-    if type(envelope) is not str or envelope not in _RECORD_TYPES or not isinstance(payload, dict):
+    if type(envelope) is not str or envelope not in RECORD_TYPES or not isinstance(payload, dict):
         return ImportedHistoryOccurrence(
             schema_version=1,
             source_system="codex",

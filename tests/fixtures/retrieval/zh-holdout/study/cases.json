@@ -1,0 +1,326 @@
+[
+  {
+    "case_id": "zh-01",
+    "domain": "study",
+    "path": "study",
+    "query": "咱们做排水法的时候，为啥得赶走气泡呀？",
+    "query_type": [
+      "chinese",
+      "natural_language"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:bubble.md"
+    ],
+    "relevance_grades": {
+      "study:bubble.md": 3
+    },
+    "expected_locators": {
+      "study:bubble.md": {
+        "source_id": "study:bubble.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:bubble.md": [
+        "气泡会让排水法测得的体积偏大"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-02",
+    "domain": "study",
+    "path": "study",
+    "query": "我想问一下，数据个数为偶数时中位数咋算？",
+    "query_type": [
+      "chinese",
+      "natural_language"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:median.md"
+    ],
+    "relevance_grades": {
+      "study:median.md": 3
+    },
+    "expected_locators": {
+      "study:median.md": {
+        "source_id": "study:median.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:median.md": [
+        "中位数取中间两项的平均数"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-03",
+    "domain": "study",
+    "path": "study",
+    "query": "地形雨多出现在什么地方来着？",
+    "query_type": [
+      "chinese",
+      "natural_language"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:rain.md"
+    ],
+    "relevance_grades": {
+      "study:rain.md": 3
+    },
+    "expected_locators": {
+      "study:rain.md": {
+        "source_id": "study:rain.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:rain.md": [
+        "地形雨多出现在迎风坡"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-04",
+    "domain": "study",
+    "path": "study",
+    "query": "二次根式的被开方数能取零吗？",
+    "query_type": [
+      "chinese",
+      "natural_language"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:root.md"
+    ],
+    "relevance_grades": {
+      "study:root.md": 3
+    },
+    "expected_locators": {
+      "study:root.md": {
+        "source_id": "study:root.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:root.md": [
+        "被开方数必须非负，零也符合条件"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-05",
+    "domain": "study",
+    "path": "study",
+    "query": "弹簧测力计用之前要做啥准备呢？",
+    "query_type": [
+      "chinese",
+      "natural_language"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:spring.md"
+    ],
+    "relevance_grades": {
+      "study:spring.md": 3
+    },
+    "expected_locators": {
+      "study:spring.md": {
+        "source_id": "study:spring.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:spring.md": [
+        "调零，并检查指针能否自由移动"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-06",
+    "domain": "study",
+    "path": "study",
+    "query": "能不能跟我讲讲，定滑轮到底省不省力啊？",
+    "query_type": [
+      "chinese",
+      "natural_language"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:wheel.md"
+    ],
+    "relevance_grades": {
+      "study:wheel.md": 3
+    },
+    "expected_locators": {
+      "study:wheel.md": {
+        "source_id": "study:wheel.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:wheel.md": [
+        "理想情况下不省力"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-07",
+    "domain": "study",
+    "path": "study",
+    "query": "为啥有的直线斜率不存在？",
+    "query_type": [
+      "chinese",
+      "natural_language"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:vertical.md"
+    ],
+    "relevance_grades": {
+      "study:vertical.md": 3
+    },
+    "expected_locators": {
+      "study:vertical.md": {
+        "source_id": "study:vertical.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:vertical.md": [
+        "因为横坐标的变化量为零"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-08",
+    "domain": "study",
+    "path": "study",
+    "query": "植物身上的水主要是从叶子哪儿跑掉的？",
+    "query_type": [
+      "chinese",
+      "natural_language"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:leaf.md"
+    ],
+    "relevance_grades": {
+      "study:leaf.md": 3
+    },
+    "expected_locators": {
+      "study:leaf.md": {
+        "source_id": "study:leaf.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:leaf.md": [
+        "气孔是植物蒸腾失水的主要通道"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-09",
+    "domain": "study",
+    "path": "study",
+    "query": "给我说说月食是怎么形成的呗？",
+    "query_type": [
+      "chinese",
+      "natural_language",
+      "no_result",
+      "unrelated"
+    ],
+    "should_have_result": false,
+    "relevant_ids": [],
+    "relevance_grades": {},
+    "expected_locators": {},
+    "expected_support": {},
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-10",
+    "domain": "study",
+    "path": "study",
+    "query": "这个三角形的外接圆圆心咋找呀？",
+    "query_type": [
+      "chinese",
+      "natural_language",
+      "no_result",
+      "unrelated"
+    ],
+    "should_have_result": false,
+    "relevant_ids": [],
+    "relevance_grades": {},
+    "expected_locators": {},
+    "expected_support": {},
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-11",
+    "domain": "study",
+    "path": "study",
+    "query": "弹簧测力计是谁发明的啊？",
+    "query_type": [
+      "chinese",
+      "natural_language",
+      "no_result",
+      "topic_overlap"
+    ],
+    "should_have_result": false,
+    "relevant_ids": [],
+    "relevance_grades": {},
+    "expected_locators": {},
+    "expected_support": {},
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  },
+  {
+    "case_id": "zh-12",
+    "domain": "study",
+    "path": "study",
+    "query": "怎么用中位数估算一组数据的方差？",
+    "query_type": [
+      "chinese",
+      "natural_language",
+      "no_result",
+      "topic_overlap"
+    ],
+    "should_have_result": false,
+    "relevant_ids": [],
+    "relevance_grades": {},
+    "expected_locators": {},
+    "expected_support": {},
+    "filters": {},
+    "fixture_revision": "zh-holdout-1"
+  }
+]

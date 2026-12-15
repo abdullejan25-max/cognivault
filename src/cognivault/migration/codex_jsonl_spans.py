@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import BinaryIO, Iterator
 
 
-_MAX_RAW_LINE_BYTES = 16 * 1024 * 1024
+MAX_RAW_LINE_BYTES = 16 * 1024 * 1024
 
 
 class JSONLSpanError(ValueError):
@@ -28,10 +28,22 @@ class JSONLRecordSpan:
     oversized: bool
 
 
+def drain_oversized_line(stream: BinaryIO, max_line_bytes: int) -> int:
+    """Count the bytes after an oversized prefix, through LF or EOF."""
+    length = 0
+    while True:
+        tail = stream.readline(max_line_bytes + 1)
+        if type(tail) is not bytes:
+            raise JSONLSpanError("invalid_stream_data")
+        length += len(tail)
+        if not tail or tail.endswith(b"\n"):
+            return length
+
+
 def iter_jsonl_record_spans(
     stream: BinaryIO,
     *,
-    max_line_bytes: int = _MAX_RAW_LINE_BYTES,
+    max_line_bytes: int = MAX_RAW_LINE_BYTES,
 ) -> Iterator[JSONLRecordSpan]:
     """Yield physical LF-delimited spans using bounded reads.
 
@@ -39,7 +51,7 @@ def iter_jsonl_record_spans(
     Blank and malformed lines still occupy a record ordinal. A trailing LF does
     not create another record, while a final unterminated non-empty line does.
     """
-    if type(max_line_bytes) is not int or not 1 <= max_line_bytes <= _MAX_RAW_LINE_BYTES:
+    if type(max_line_bytes) is not int or not 1 <= max_line_bytes <= MAX_RAW_LINE_BYTES:
         raise JSONLSpanError("invalid_line_limit")
     if not callable(getattr(stream, "readline", None)):
         raise JSONLSpanError("invalid_stream")
@@ -57,15 +69,7 @@ def iter_jsonl_record_spans(
         span_length = len(raw_line)
         oversized = span_length > max_line_bytes
         if oversized and not raw_line.endswith(b"\n"):
-            while True:
-                tail = stream.readline(max_line_bytes + 1)
-                if type(tail) is not bytes:
-                    raise JSONLSpanError("invalid_stream_data")
-                if not tail:
-                    break
-                span_length += len(tail)
-                if tail.endswith(b"\n"):
-                    break
+            span_length += drain_oversized_line(stream, max_line_bytes)
 
         byte_offset += span_length
         yield JSONLRecordSpan(

@@ -7,14 +7,29 @@ import json
 from pathlib import Path
 import platform
 import subprocess
-import sys
 
 from retrieval_metrics import evaluate_case, summarize
 from retrieval_runner import REPO, load_fixture, create_root, prepare, invoke_worker, worker, unsupported_filters
 
 
-def run(qmd_node=None, qmd_cli=None):
-    manifest, cases, digest = load_fixture()
+def _code_hashes():
+    files = ["scripts/evaluate_retrieval.py", "scripts/retrieval_runner.py", "scripts/retrieval_metrics.py",
+             "src/cognivault/gateway.py", "src/cognivault/adapters/study_qmd.py",
+             "src/cognivault/adapters/documents.py", "src/cognivault/adapters/wrong_answers.py"]
+    # Historical source snapshots predate these modules.
+    for optional in ("src/cognivault/chinese_study.py", "src/cognivault/adapters/_substring_search.py",
+                     "src/cognivault/study_service.py", "src/cognivault/public_text.py",
+                     "src/cognivault/adapters/_pdf_rendering.py", "src/cognivault/adapters/_pdf_extraction.py",
+                     "src/cognivault/adapters/_verified_files.py", "src/cognivault/adapters/study_semantic.py",
+                     "src/cognivault/learning_retrieval.py"):
+        if (REPO / optional).is_file():
+            files.append(optional)
+    return {name: hashlib.sha256((REPO / name).read_bytes()).hexdigest() for name in files}
+
+
+def run(qmd_node=None, qmd_cli=None, suite="baseline"):
+    manifest, cases, digest = load_fixture(suite)
+    code_hashes = _code_hashes()
     root, token = create_root(digest)
     state = prepare(root, token, manifest, digest, qmd_node, qmd_cli)
     supported = [case["case_id"] for case in cases if not unsupported_filters(case)
@@ -32,18 +47,23 @@ def run(qmd_node=None, qmd_cli=None):
     commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, shell=False, capture_output=True,
                             text=True, timeout=10).stdout.strip()
     versions = {package: importlib.metadata.version(package) for package in ("mcp", "pypdf")}
-    report = {"evidence": "SYNTHETIC ONLY", "production_host": "UNKNOWN",
+    backends = {"study": "Gateway.search_study", "documents": "Gateway.search_documents",
+                "wrong_answer": "Gateway.search_wrong_answers",
+                "history": "Gateway.search_canonical_conversations / Gateway.search_history_sources"}
+    report = {"evidence": "SYNTHETIC ONLY", "production_host": "UNKNOWN", "suite": suite,
         "generated_at": datetime.now(timezone.utc).isoformat(), "code_commit": commit,
         "fixture_revision": manifest["fixture_revision"], "fixture_hash": digest,
-        "code_files_sha256": {name: hashlib.sha256((REPO / name).read_bytes()).hexdigest()
-                              for name in ("scripts/evaluate_retrieval.py", "scripts/retrieval_runner.py", "scripts/retrieval_metrics.py")},
+        "quality_revision": manifest.get("quality_revision", manifest["fixture_revision"]),
+        "code_files_sha256": code_hashes,
         "fixture_validation": state.get("fixture_validation"),
         "python": platform.python_version(), "dependencies": versions,
         "qmd": {key: state.get(key) for key in ("qmd_ready", "qmd_version", "qmd_cli_sha256", "node_version", "qmd_setup_error")},
-        "profiles": manifest["profiles"], "backends": {"study": "qmd_bm25", "documents": "native scan", "wrong_answer": "native scan", "history": "native canonical"},
+        "profiles": manifest["profiles"], "backends": {key: backends[key] for key in manifest["candidates"]},
         "limit": manifest["limit"], "seed": manifest["seed"], "order": manifest["order"],
-        "quality_supported_case_ids": supported, "cases": results, "summary": summarize(results),
-        "legacy_history": {"path": "legacy", "status": "not_measured", "reason": "Separate legacy item unit; 32-case dataset targets canonical/source-only paths"}}
+        "quality_supported_case_ids": supported, "cases": results, "summary": summarize(results)}
+    if "history" in manifest["candidates"]:
+        report["legacy_history"] = {"path": "legacy", "status": "not_measured",
+            "reason": "Separate legacy item unit; 32-case dataset targets canonical/source-only paths"}
     # Roundtrip before publishing the machine report, always in the author-owned root.
     encoded = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False)
     if json.loads(encoded) != report:
@@ -59,6 +79,7 @@ def main():
     action.add_argument("--validate", action="store_true")
     action.add_argument("--run", action="store_true")
     action.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--suite", choices=("baseline", "zh-holdout", "zh-blind"), default="baseline")
     parser.add_argument("--qmd-node", type=Path)
     parser.add_argument("--qmd-cli", type=Path)
     parser.add_argument("--token", help=argparse.SUPPRESS)
@@ -67,13 +88,13 @@ def main():
     if bool(arguments.qmd_node) != bool(arguments.qmd_cli):
         parser.error("Supply both explicit QMD Node and JS CLI paths")
     if arguments.validate:
-        manifest, cases, digest = load_fixture()
+        manifest, cases, digest = load_fixture(arguments.suite)
         print(json.dumps({"fixture_revision": manifest["fixture_revision"], "fixture_hash": digest,
                           "cases": len(cases), "profiles": manifest["profiles"]}))
     elif arguments.worker:
         print(json.dumps(worker(arguments.worker, arguments.token, arguments.case_id), ensure_ascii=False))
     else:
-        print(run(arguments.qmd_node, arguments.qmd_cli))
+        print(run(arguments.qmd_node, arguments.qmd_cli, arguments.suite))
 
 
 if __name__ == "__main__":

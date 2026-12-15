@@ -15,6 +15,10 @@ Gateway 不提供任意 Shell、任意路径、动态 executable、自动持久�
 
 `health_report` 必须是纯读探测：不创建文件/目录/数据库/日志，不启动子进程。`search_study` 只能运行固定 `qmd search`，固定 collection，`shell=False`。
 
+### 2026-12-13 开发分支补充
+
+上述命令限制继续适用于 QMD 后端。另可在配置中显式选择[本地语义检索](../semantic-study.md)。该后端只读取预先列出的笔记，在进程内加载固定摘要的本地模型。客户端不能指定模型或临时增加文件。`check_study_quote` 仅在该后端对有读取权限的客户端可见，重新检索并比对展示片段。判断引文是否足以支持结论仍由助手负责。
+
 ## Consequences
 
 - 所有 host 共用同一安全策略。

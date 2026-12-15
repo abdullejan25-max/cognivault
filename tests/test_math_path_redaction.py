@@ -53,6 +53,51 @@ def test_math_ratio_immediately_after_chinese_prose_is_preserved():
 
 
 @pytest.mark.parametrize('expression', [
+    '物理周练\na = 10 / 2 = 5 m/s²',
+    '10.5 / 2 = 5.25',
+    'v = 10 / 2 = 6 m/s',  # Preserve an incorrect student result too.
+])
+def test_spaced_numeric_division_with_explicit_result_survives(expression):
+    assert _redact_local_paths(expression) == expression
+
+
+@pytest.mark.parametrize('value', [
+    '10 / 2', '10 /2 = 5', '10 / 2 = private', '10 / 2 = 5.txt',
+    '10 / 2 = 5/private', '10 / 2 = 5 m/s²/private', '10 / 2 = 5 private notes',
+    '/private/(notes) and a = 10 / 2 = 5', 'C:/private/(notes) and a = 10 / 2 = 5',
+    r'\\server\private\(notes) and a = 10 / 2 = 5',
+])
+def test_ambiguous_numeric_path_is_not_exempted(value):
+    public = _redact_local_paths(value)
+    assert '[local path redacted]' in public
+    assert 'private' not in public and '/ 2' not in public
+
+
+def test_equation_does_not_exempt_a_path_on_the_next_line():
+    text = 'a = 10 / 2 = 5 m/s²\r\n/private/archive'
+    assert _redact_local_paths(text) == 'a = 10 / 2 = 5 m/s²\r\n[local path redacted]'
+
+
+@pytest.mark.parametrize("text", [
+    "前 n 项和公式 Sₙ = n(a₁ + aₙ)/2。",
+    "x = (2a + b) / 3",
+    "A = (x-y)/2.5\r\n下一行",
+])
+def test_assigned_grouped_expression_can_end_in_numeric_divisor(text):
+    assert _redact_local_paths(text) == text
+
+
+@pytest.mark.parametrize("value", [
+    "(a+b)/5", "private = (a+b)/5", "x = (a+b)/5/private",
+    "x = (a+b)/5.txt", "x = (a+b)/5 private", "x = (a+b)/5。/private",
+    "x = (a+b)/5。private", "/private/path and x = (a+b)/5",
+])
+def test_numeric_divisor_does_not_reveal_a_possible_path(value):
+    public = _redact_local_paths(value)
+    assert "[local path redacted]" in public and "/5" not in public
+
+
+@pytest.mark.parametrize('expression', [
     '[(r₂+r₅)-(r₁+r₄)]/(6U²)',
     '7(z₂+z₄-z₁-z₃)/(6U²)',
     '(18²-6²)/(3×4)=24',

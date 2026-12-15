@@ -4,10 +4,11 @@ import json
 import math
 import os
 import stat
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path, PureWindowsPath
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from typing import Callable, ContextManager
 from urllib.parse import unquote, urlsplit
@@ -162,19 +163,36 @@ class QmdStudyBackend:
         self.resolver = resolver
         self.timeout_seconds = timeout_seconds
 
-    def search(self, query: str, limit: int) -> list[BackendStudyHit]:
-        hits = QmdSearchResults()
-        for record in self._search_records(query, limit):
-            try:
-                hits.append(self._parse_hit(self.config.study_root, record))
-            except _MissingStudySource:
-                hits.unavailable_source_count += 1
-        return hits
+    def search(self, query: str, limit: int) -> QmdSearchResults:
+        with self.search_session() as search:
+            return search(query, limit)
+
+    @contextmanager
+    def search_session(self):
+        """Reuse one disposable snapshot and one process budget across retries."""
+        with self._command() as command:
+            deadline = None
+
+            def search(query: str, limit: int) -> QmdSearchResults:
+                nonlocal deadline
+                now = time.monotonic()
+                if deadline is None:
+                    deadline = now + self.timeout_seconds
+                hits = QmdSearchResults()
+                for record in self._search_records(command, query, limit, deadline - now):
+                    try:
+                        hits.append(self._parse_hit(self.config.study_root, record))
+                    except _MissingStudySource:
+                        hits.unavailable_source_count += 1
+                return hits
+
+            yield search
 
     def diagnostics(self, query: str, limit: int) -> dict:
         """Inspect one bounded search without returning identifiers or content."""
         try:
-            records = self._search_records(query, limit)
+            with self._command() as command:
+                records = self._search_records(command, query, limit, self.timeout_seconds)
         except GatewayError as exc:
             return {"collection": _COLLECTION, "stage": "search_failed",
                     "error_code": exc.code, "hits": []}
@@ -182,7 +200,8 @@ class QmdStudyBackend:
                 "hits": [_diagnostic_uri(self.config.study_root, record, index)
                          for index, record in enumerate(records, 1)]}
 
-    def _search_records(self, query: str, limit: int) -> list:
+    @contextmanager
+    def _command(self):
         if (self.config.expected_qmd_version != _APPROVED_VERSION
                 or (self.runtime is None and self.runtime_provider is None
                     and self.approved_qmd_version != _APPROVED_VERSION)):
@@ -201,23 +220,7 @@ class QmdStudyBackend:
             try:
                 with runtime_context as active_runtime:
                     executable_argv, environment = active_runtime.command_and_environment(root)
-                    executable = executable_argv[0]
-                    cwd = str(active_runtime.cwd)
-                    argv = executable_argv + ["search", "--format", "json", "--collection", _COLLECTION, "-n", str(limit), "--", query]
-                    completed = self.runner(
-                        argv,
-                        shell=False,
-                        timeout=self.timeout_seconds,
-                        cwd=cwd,
-                        env=environment,
-                        stdin=subprocess.DEVNULL,
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="strict",
-                    )
-            except subprocess.TimeoutExpired:
-                raise GatewayError("BACKEND_TIMEOUT", "Study search timed out") from None
+                    yield executable_argv, environment, str(active_runtime.cwd)
             except OSError:
                 raise GatewayError("QMD_NOT_FOUND", "Study search executable is unavailable") from None
         else:
@@ -234,13 +237,19 @@ class QmdStudyBackend:
                     or Path(executable).suffix.lower() in {".cmd", ".bat", ".ps1"}):
                 raise GatewayError("QMD_NOT_FOUND", "Study search executable is unavailable")
 
-            argv = [executable, "search", "--format", "json", "--collection", _COLLECTION, "-n", str(limit), "--", query]
             environment = {key: value for key, value in os.environ.items() if key.upper() in _ENV_KEYS}
-            try:
-                completed = self.runner(
+            yield [executable], environment, cwd
+
+    def _search_records(self, command, query: str, limit: int, timeout: float) -> list:
+        if timeout <= 0:
+            raise GatewayError("BACKEND_TIMEOUT", "Study search timed out")
+        executable_argv, environment, cwd = command
+        argv = executable_argv + ["search", "--format", "json", "--collection", _COLLECTION, "-n", str(limit), "--", query]
+        try:
+            completed = self.runner(
                 argv,
                 shell=False,
-                timeout=self.timeout_seconds,
+                timeout=timeout,
                 cwd=cwd,
                 env=environment,
                 stdin=subprocess.DEVNULL,
@@ -248,11 +257,11 @@ class QmdStudyBackend:
                 text=True,
                 encoding="utf-8",
                 errors="strict",
-                )
-            except subprocess.TimeoutExpired:
-                raise GatewayError("BACKEND_TIMEOUT", "Study search timed out") from None
-            except OSError:
-                raise GatewayError("QMD_NOT_FOUND", "Study search executable is unavailable") from None
+            )
+        except subprocess.TimeoutExpired:
+            raise GatewayError("BACKEND_TIMEOUT", "Study search timed out") from None
+        except OSError:
+            raise GatewayError("QMD_NOT_FOUND", "Study search executable is unavailable") from None
 
         if completed.returncode != 0:
             raise GatewayError("STUDY_UNAVAILABLE", "Study search is unavailable")

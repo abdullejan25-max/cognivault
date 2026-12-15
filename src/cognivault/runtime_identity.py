@@ -1,5 +1,6 @@
 """Private-data-free startup identity, not authenticated build attestation."""
 import hashlib
+from importlib.metadata import PackageNotFoundError, version
 import os
 from pathlib import Path
 import stat
@@ -89,8 +90,13 @@ def source_fingerprint(root: Path) -> str | None:
 # Source identity belongs to the retained Python process, not a later Gateway
 # construction. In particular health/construction must not rescan disk sources.
 _STARTUP_SOURCE_SHA256 = source_fingerprint(Path(__file__).parent)
+try:
+    _PACKAGE_VERSION = version("cognivault")
+except PackageNotFoundError:
+    _PACKAGE_VERSION = None
 
 
 def startup_identity() -> dict:
     return {'instance_id': uuid4().hex,
+            'package_version': _PACKAGE_VERSION,
             'startup_source_sha256': _STARTUP_SOURCE_SHA256}

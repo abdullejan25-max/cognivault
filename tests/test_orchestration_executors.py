@@ -295,7 +295,7 @@ def test_harness_stdout_binding_evidence_and_isolated_argv(monkeypatch, tmp_path
 r=json.loads(sys.stdin.buffer.read()); b=r['binding']
 result={k:b[k] for k in ('task_id','correlation_id','adapter_id','adapter_version')}
 result.update(output={'summary':'synthetic'},confidence=.95,evidence=['synthetic-source'],uncertainties=[])
-e=dict(adapter_id=b['adapter_id'],adapter_version=b['adapter_version'],requested_model=r['model'],provider_reported_model='deepseek-flash',request_sha256='a'*64,response_sha256='b'*64,execution_scope='external-model')
+e=dict(adapter_id=b['adapter_id'],adapter_version=b['adapter_version'],harness_version='0.3.0-rc.2',requested_model=r['model'],provider_reported_model='deepseek-flash',request_sha256='a'*64,response_sha256='b'*64,execution_scope='external-model')
 print(json.dumps(dict(result_text=json.dumps(result),evidence=e,isolation=dict(tools=0,profile_loader=False,sessions=False,network_requests=1))))
 '''
         return await spawn(sys._base_executable, "-c", script, **kwargs)
@@ -306,6 +306,7 @@ print(json.dumps(dict(result_text=json.dumps(result),evidence=e,isolation=dict(t
     result, evidence = asyncio.run(value.execute_with_evidence(task(), {"text": "synthetic"}))
     assert result.output == {"summary": "synthetic"}
     assert evidence["response_sha256"] == "b" * 64
+    assert evidence["harness_version"] == "0.3.0-rc.2"
     args, kwargs = calls[0]
     assert args[1] == "--expose-internals"
     assert args[2].endswith("harness_runtime.mjs")

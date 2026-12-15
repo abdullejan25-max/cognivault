@@ -30,20 +30,34 @@ def fixture_hash(manifest, cases):
     return hashlib.sha256(raw).hexdigest()
 
 
-def load_fixture():
+def load_fixture(suite="baseline"):
     directory = REPO / "tests" / "fixtures" / "retrieval"
+    if suite in ("zh-holdout", "zh-blind"):
+        directory /= suite
+        domains, count = ("study",), 12
+    elif suite == "baseline":
+        domains, count = DOMAINS, 8
+    else:
+        raise ValueError("Unknown retrieval suite")
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("suite", "baseline") != suite:
+        raise ValueError("Fixture suite differs")
     cases = []
-    for domain in DOMAINS:
+    for domain in domains:
         rows = json.loads((directory / domain / "cases.json").read_text(encoding="utf-8"))
-        if len(rows) != 8 or len(manifest["candidates"][domain]) < 10:
-            raise ValueError("P15 requires eight cases and at least ten candidates per domain")
+        if len(rows) != count or len(manifest["candidates"][domain]) < 10:
+            raise ValueError("Unexpected case count or fewer than ten candidates")
         for case in rows:
             validate_gold(case)
-            if case["domain"] != domain or case["fixture_revision"] != manifest["fixture_revision"]:
+            expected_revision = manifest["fixture_revision"]
+            if case.get("measurement") != "contract":
+                expected_revision = manifest.get("quality_revision", expected_revision)
+            elif case["expected_warm_samples"] != manifest["warm_samples"]:
+                raise ValueError("Contract warm sample count differs")
+            if case["domain"] != domain or case["fixture_revision"] != expected_revision:
                 raise ValueError("Fixture domain/revision differs")
         cases.extend(rows)
-    if manifest["order"] != [case["case_id"] for case in cases] or len(set(manifest["order"])) != 32:
+    if manifest["order"] != [case["case_id"] for case in cases] or len(set(manifest["order"])) != len(cases):
         raise ValueError("Case order differs")
     return manifest, cases, fixture_hash(manifest, cases)
 
@@ -85,7 +99,7 @@ def qmd_runtime(root, state):
 
 def gateway_for(root, state, profile="default"):
     base = root / profile
-    config = AppConfig("p15-synthetic-1", root / "study", history_database=base / "history.db",
+    config = AppConfig(state["fixture_revision"], root / "study", history_database=base / "history.db",
                        history_migration_inbox=base / "inbox")
     backend = QmdStudyBackend(config, runtime=qmd_runtime(root, state), timeout_seconds=60) if state.get("qmd_ready") else None
     return Gateway(config, backend, SQLiteHistoryBackend(base / "history.db"),
@@ -99,6 +113,7 @@ def prepare(root, token, manifest, digest, qmd_node=None, qmd_cli=None):
         raise ValueError("Runtime is already initialized")
     (root / "study").mkdir()
     state = {"fixture_hash": digest, "fixture_revision": manifest["fixture_revision"],
+             "suite": manifest.get("suite", "baseline"),
              "aliases": {}, "profiles": manifest["profiles"], "qmd_ready": False}
     aliases = state["aliases"]
     for item in manifest["candidates"]["study"]:
@@ -107,6 +122,15 @@ def prepare(root, token, manifest, digest, qmd_node=None, qmd_cli=None):
             raise ValueError("Study candidates must use authored basenames")
         (root / "study" / relative).write_text(item["text"], encoding="utf-8")
         aliases[item["id"]] = item["id"]
+    if state["suite"] == "baseline":
+        _prepare_native(root, manifest, state)
+    _prepare_qmd(root, state, qmd_node, qmd_cli)
+    (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    return state
+
+
+def _prepare_native(root, manifest, state):
+    aliases = state["aliases"]
     for profile in manifest["profiles"]:
         base = root / profile
         (base / "assets").mkdir(parents=True)
@@ -190,9 +214,18 @@ def prepare(root, token, manifest, digest, qmd_node=None, qmd_cli=None):
     state["fixture_validation"] = validated
     # Separate native >2048 candidate contract profile; does not contaminate default quality.
     capacity = gateway_for(root, state, "capacity-2049")
+    capacity_aliases = state["capacity_aliases"] = {}
     for batch, count in enumerate((999, 999, 51)):
-        text = "\f".join(f"Invented capacity batch {batch} page {page}" for page in range(1, count + 1))
-        capacity.ingest_documents([{"title": f"Invented capacity batch {batch}", "media_type": "text/plain", "content_base64": _encoded(text)}])
+        pages = [f"Invented capacity batch {batch} page {page}" for page in range(1, count + 1)]
+        record = capacity.ingest_documents([{"title": f"Invented capacity batch {batch}",
+            "media_type": "text/plain", "content_base64": _encoded("\f".join(pages))}])["documents"][0]
+        uri = capacity_aliases[f"capacity-{batch}"] = record["document_uri"]
+        for number, text in enumerate(pages, 1):
+            chunk, = _chunks(uri, number, text)
+            capacity_aliases[f"capacity-{batch}:p{number}:c1"] = chunk.uri
+
+
+def _prepare_qmd(root, state, qmd_node, qmd_cli):
     if qmd_node and qmd_cli:
         state.update(qmd_node=str(Path(qmd_node).resolve()), qmd_cli=str(Path(qmd_cli).resolve()))
         for name in ("work", "index", "config", "cache", "home", "userprofile"):
@@ -214,8 +247,6 @@ def prepare(root, token, manifest, digest, qmd_node=None, qmd_cli=None):
                     text=True, timeout=10, env=environment).stdout.strip()
         except (GatewayError, OSError, subprocess.TimeoutExpired) as error:
             state["qmd_setup_error"] = error.code if isinstance(error, GatewayError) else "QMD_SETUP_FAILED"
-    (root / "state.json").write_text(json.dumps(state), encoding="utf-8")
-    return state
 
 
 def unsupported_filters(case):
@@ -242,7 +273,9 @@ def sample_query(gateway, case, state):
                 native_scope["source_ids"] = [state["aliases"][alias] for alias in sources]
             if filters.get("page_range") is not None:
                 native_scope["page_range"] = filters["page_range"]
-            raw = gateway.search_documents(case["query"], 10, **native_scope)
+            if "offset" in case:
+                native_scope["offset"] = case["offset"]
+            raw = gateway.search_documents(case["query"], case.get("limit", 10), **native_scope)
         else:
             raw = getattr(gateway, "search_" + {"study": "study", "documents": "documents", "wrong_answer": "wrong_answers"}[domain])(case["query"], 10)
         query_ms = (time.perf_counter() - start) * 1000
@@ -312,10 +345,25 @@ def sample_query(gateway, case, state):
         return {"status": "error", "error": error.code, "ranking": [], "elapsed_ms": (time.perf_counter() - start) * 1000}
 
 
+def _sample_with_probes(gateway, case, state):
+    sample = sample_query(gateway, case, state)
+    if case.get("probes"):
+        # Keep additional calls separate from the historical primary query latency.
+        sample["probes"] = {probe["name"]: sample_query(gateway, {"domain": case["domain"], **probe}, state)
+                            for probe in case["probes"]}
+        if sample["status"] == "ok" and any(probe["status"] != "ok" for probe in sample["probes"].values()):
+            sample.update(status="error", error="CAPACITY_PROBE_ERROR")
+    return sample
+
+
+def _rankings(sample):
+    return [[hit["id"] for hit in page["ranking"]] for page in [sample, *sample.get("probes", {}).values()]]
+
+
 def worker(root, token, case_id):
     root = check_root(root, token)
-    manifest, cases, digest = load_fixture()
     state = json.loads((root / "state.json").read_text(encoding="utf-8"))
+    manifest, cases, digest = load_fixture(state["suite"])
     if digest != state["fixture_hash"]:
         raise ValueError("Frozen fixture changed after preparation")
     case = next(case for case in cases if case["case_id"] == case_id)
@@ -325,15 +373,17 @@ def worker(root, token, case_id):
         return {"status": "unsupported", "unsupported": unsupported, "ranking": [], "warm_ms": [],
                 "runtime_error": state.get("qmd_setup_error", "QMD_RUNTIME_NOT_SUPPLIED")}
     gateway = gateway_for(root, state, case.get("profile", "default"))
-    cold = sample_query(gateway, case, state)  # first Gateway query in fresh process
-    warm = [sample_query(gateway, case, state) for _ in range(manifest["warm_samples"])]
+    if case.get("profile") == "capacity-2049":
+        state["aliases"] = state["capacity_aliases"]
+    cold = _sample_with_probes(gateway, case, state)  # first Gateway query in fresh process
+    warm = [_sample_with_probes(gateway, case, state) for _ in range(manifest["warm_samples"])]
     result = {**cold, "cold_ms": cold["elapsed_ms"], "warm_ms": [sample["elapsed_ms"] for sample in warm],
               "warm_samples": warm, "cold_definition": "fresh-process first Gateway query; prebuilt index, no OS cache flush"}
     if unsupported:
         result.update(status="unsupported", unsupported=unsupported, diagnostic_status=cold["status"])
-    elif any(sample["status"] != "ok" for sample in warm) and case.get("measurement") != "contract":
+    elif any(sample["status"] != "ok" for sample in warm) and cold["status"] == "ok":
         result.update(status="error", error="WARM_QUERY_ERROR")
-    result["stable_rankings"] = all([hit["id"] for hit in sample["ranking"]] == [hit["id"] for hit in cold["ranking"]] for sample in warm)
+    result["stable_rankings"] = all(_rankings(sample) == _rankings(cold) for sample in warm)
     if not unsupported and (case.get("filters", {}).get("source_system")
             or case["domain"] == "documents" and any(value is not None for value in case.get("filters", {}).values())):
         control_case = {**case, "filters": {}}

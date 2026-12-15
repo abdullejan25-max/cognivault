@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "fixture_revision": "blind-zh-b-20261212",
+  "suite": "zh-blind",
+  "authorship": "Independently authored synthetic cross-subject Chinese blind set B",
+  "seed": 20261212,
+  "order": [
+    "blind-zh-b-01",
+    "blind-zh-b-02",
+    "blind-zh-b-03",
+    "blind-zh-b-04",
+    "blind-zh-b-05",
+    "blind-zh-b-06",
+    "blind-zh-b-07",
+    "blind-zh-b-08",
+    "blind-zh-b-09",
+    "blind-zh-b-10",
+    "blind-zh-b-11",
+    "blind-zh-b-12"
+  ],
+  "limit": 10,
+  "warm_samples": 5,
+  "profiles": [
+    "default"
+  ],
+  "units": {
+    "study": "file"
+  },
+  "candidates": {
+    "study": [
+      {
+        "id": "study:reading-01.md",
+        "text": "冲积扇常形成于河流出山口。水流进入平缓开阔的地带，携带的泥沙便逐渐堆积成扇形。"
+      },
+      {
+        "id": "study:reading-02.md",
+        "text": "借代是用与事物有密切联系的名称替代事物本身。例如用帆来指船，就借用了船的一部分。"
+      },
+      {
+        "id": "study:reading-03.md",
+        "text": "选择一种方案时，所放弃的其他可行方案中价值最高的那一个所能带来的收益，就是机会成本。"
+      },
+      {
+        "id": "study:reading-04.md",
+        "text": "太阳、地球和月球接近排成直线，地球居中，月球进入地球的影子时，就会发生月食。"
+      },
+      {
+        "id": "study:reading-05.md",
+        "text": "植物幼茎在单侧光照射下，背光侧通常比向光侧生长得快，因而弯向光源，表现出向光性。"
+      },
+      {
+        "id": "study:reading-06.md",
+        "text": "同一个圆里，弧长随圆心角的度数成正比变化。求弧长可用圆周长乘圆心角度数再除以三百六十。"
+      },
+      {
+        "id": "study:reading-07.md",
+        "text": "对偶把字数相等、结构相同或相近的两个语句成对排列，表达相关或相对的意思。"
+      },
+      {
+        "id": "study:reading-08.md",
+        "text": "三角洲多见于河流入海口附近。河水流速减慢，携带的泥沙逐渐沉积，形成向海洋伸展的陆地。"
+      },
+      {
+        "id": "study:reading-09.md",
+        "text": "科举制是通过分科考试选拔官员的制度。它为更多读书人提供了参与官员选拔的机会。"
+      },
+      {
+        "id": "study:reading-10.md",
+        "text": "光线从水中斜射入空气时发生折射，人眼逆着出射光线看，水下物体的像会比实际位置浅。"
+      },
+      {
+        "id": "study:reading-11.md",
+        "text": "扇形面积占圆面积的比例等于它的圆心角度数除以三百六十。用这一比例乘圆面积即可。"
+      },
+      {
+        "id": "study:reading-12.md",
+        "text": "日食发生时，月球处在太阳和地球之间，挡住部分或全部阳光，地球上一些地区可观察到这一现象。"
+      },
+      {
+        "id": "study:reading-13.md",
+        "text": "植物的根通常顺着重力方向生长。把萌发的种子横着放置一段时间，根尖会向下弯曲。"
+      },
+      {
+        "id": "study:reading-14.md",
+        "text": "光照到平面镜上会发生镜面反射。观察者看到的虚像与物体关于镜面对称，大小也相等。"
+      }
+    ]
+  }
+}

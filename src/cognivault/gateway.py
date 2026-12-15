@@ -1,47 +1,32 @@
 """Transport-neutral local application operations."""
 
-import math
 import os
 import base64
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path, PureWindowsPath
 import re
 import shutil
 from typing import Callable
-import unicodedata
 from uuid import uuid4
 
 from .adapters.history import NotConfiguredHistoryBackend
 from .adapters.documents import (MAX_IMAGE_BYTES, MAX_PDF_BYTES, DocumentInput, SQLiteDocumentStore,
-                                 _opened_file_path, _path_has_reparse_point,
-                                 _stream_signature)
+                                 _opened_file_path)
 from .config import AppConfig
 from .contracts import (
     BackendHealth,
-    BackendStudyHit,
     GatewayError,
     HistoryBackend,
     HistoryItem,
     HistoryPage,
     HistorySource,
-    SafeStudyResult,
     StudyBackend,
 )
-from .policy import safe_relative_source_path
+from . import study_service
+from .public_text import _redact_local_paths, clean_text
+from .adapters._verified_files import read_verified_file
 from .provenance import ReportedIdentity
 from .runtime_identity import startup_identity
 
-
-_PUBLIC_BACKEND_MESSAGES = {
-    "INVALID_ARGUMENT": "Study request is invalid",
-    "STUDY_UNAVAILABLE": "Study search is unavailable",
-    "QMD_NOT_FOUND": "Study search executable is unavailable",
-    "QMD_RUNTIME_UNSAFE": "Study runtime is unsafe",
-    "QMD_VERSION_UNSUPPORTED": "Study search version is unsupported",
-    "BACKEND_TIMEOUT": "Study search timed out",
-    "BACKEND_BAD_OUTPUT": "Study backend returned invalid results",
-    "OUTSIDE_ALLOWLIST": "Study source is outside the allowed root",
-    "INTERNAL_ERROR": "Study search failed",
-}
 
 _PROJECTION_PROVENANCE_ENUMS = {
     "data_origin": {"source", "deterministic_derived", "agent_generated", "imported", "system_generated"},
@@ -51,177 +36,6 @@ _PROJECTION_PROVENANCE_ENUMS = {
 }
 _PROJECTION_SOURCE_REF = re.compile(r"(?:asset|document)://sha256/[0-9a-f]{64}\Z")
 _PROJECTION_WRONG_SOURCE = re.compile(r"wrong-answer://sha256/[0-9a-f]{64}\Z")
-
-_ABSOLUTE_PATH_START = re.compile(
-    r"(?:[A-Za-z]:[\\/](?![\\/])|(?<![\w:/\\])//(?=[^/\s])|\\\\|"
-    r"\\(?=(?:Users|Documents|ProgramData|Program Files|Windows)[\\/])|"
-    r"(?<![\w:/\\])/(?!/))"
-)
-_PATH_TERMINATORS = frozenset("!?\r\n<>[]{}()\"'")
-_MATH_ATOM = r"(?:[0-9]+(?:\.[0-9]+)?|[A-Za-z])[₀₁₂₃₄₅₆₇₈₉ₐₑₒₓₔₕₖₗₘₙₚₛₜ⁰¹²³⁴⁵⁶⁷⁸⁹]*"
-_MATH_TOKEN = re.compile(_MATH_ATOM + r"|[+\-−×*()\[\]]")
-
-
-def _math_group_boundary(value: str, start: int, step: int) -> int | None:
-    opening = {"(": ")", "[": "]"} if step == 1 else {")": "(", "]": "["}
-    closing = set(opening.values())
-    stack = []
-    for index in range(start, min(len(value), start + 256) if step == 1 else max(-1, start - 256), step):
-        char = value[index]
-        if char in opening:
-            stack.append(opening[char])
-            if len(stack) > 2:
-                return None
-        elif char in closing:
-            if not stack or stack.pop() != char:
-                return None
-            if not stack:
-                return index
-    return None
-
-
-def _is_bounded_math_operand(value: str) -> bool:
-    """At most two grouping levels; numbers/single letters, never words or paths."""
-    if len(value) > 256:
-        return False
-    tokens = []
-    offset = 0
-    while offset < len(value):
-        if value[offset] in " \t":
-            offset += 1
-            continue
-        token = _MATH_TOKEN.match(value, offset)
-        if token is None:
-            return False
-        tokens.append(token.group())
-        offset = token.end()
-    position = 0
-
-    def atom(depth):
-        nonlocal position
-        if position < len(tokens) and tokens[position] in {"+", "-", "−"}:
-            position += 1
-        if position >= len(tokens):
-            return False
-        token = tokens[position]
-        position += 1
-        if token in {"(", "["}:
-            if depth >= 2 or not expression(depth + 1) or position >= len(tokens) \
-                    or tokens[position] != ({"(": ")", "[": "]"}[token]):
-                return False
-            position += 1
-            return True
-        return re.fullmatch(_MATH_ATOM, token) is not None
-
-    def product(depth):
-        nonlocal position
-        start = position
-        if not atom(depth):
-            return False
-        # Numeric coefficients may precede a letter/group; a single ASCII
-        # letter may precede only a group, never another letter (a word).
-        if position == start + 1 and position < len(tokens) and (
-                tokens[start][0].isdigit() and (tokens[position][0].isalpha() or tokens[position] in {"(", "["})
-                or re.fullmatch(r"[A-Za-z]", tokens[start]) and tokens[position] in {"(", "["}):
-            if not atom(depth):
-                return False
-        while position < len(tokens) and tokens[position] in {"×", "*"}:
-            position += 1
-            if not atom(depth):
-                return False
-        return True
-
-    def expression(depth):
-        nonlocal position
-        if not product(depth):
-            return False
-        while position < len(tokens) and tokens[position] in {"+", "-", "−"}:
-            position += 1
-            if not product(depth):
-                return False
-        return True
-
-    return expression(0) and position == len(tokens)
-
-
-def _math_division_start(value: str, division: int) -> int | None:
-    """Recognize only a grouped arithmetic numerator and bounded denominator."""
-    left_end = division - 1
-    while left_end >= 0 and value[left_end] in " \t":
-        left_end -= 1
-    if left_end < 0 or value[left_end] not in ")]":
-        return None
-    start = _math_group_boundary(value, left_end, -1)
-    if start is None:
-        return None
-    if start > 0 and value[start - 1].isascii() and value[start - 1].isalpha():
-        start -= 1
-    while start > 0 and value[start - 1] in "0123456789.":
-        start -= 1
-    if start > 0 and (value[start - 1] in ":/\\_" or value[start - 1].isascii() and value[start - 1].isalnum()):
-        return None
-    right_start = division + 1
-    while right_start < len(value) and value[right_start] in " \t":
-        right_start += 1
-    if right_start >= len(value):
-        return None
-    if value[right_start] in "([":
-        right_end = _math_group_boundary(value, right_start, 1)
-        if right_end is None:
-            return None
-        end = right_end + 1
-    else:
-        scalar = re.match(r"[0-9]+(?:\.[0-9]+)?(?=[ \t]*=)", value[right_start:])
-        if scalar is None:
-            return None
-        end = right_start + scalar.end()
-    if end < len(value) and (value[end] in "./\\_" or value[end].isascii() and value[end].isalnum()):
-        return None
-    left = value[start:left_end + 1]
-    right = value[right_start:end]
-    if not any(operator in left + right for operator in "+-−×*") \
-            or not _is_bounded_math_operand(left) or not _is_bounded_math_operand(right):
-        return None
-    return start
-
-
-def _redact_local_paths(value: str) -> str:
-    """Consume complete absolute-path tokens, including spaces and extensionless names.
-
-    Spaces are part of the path unless followed by an explicit prose connector
-    or a URL. Unquoted free text is otherwise ambiguous.
-    """
-    pieces = []
-    position = 0
-    path_seen = False
-    while match := _ABSOLUTE_PATH_START.search(value, position):
-        ratio_start = _math_division_start(value, match.start()) if match.group() == "/" else None
-        if not path_seen and match.group() == "/" and ratio_start is not None:
-            pieces.append(value[position:match.end()])
-            position = match.end()
-            continue
-        pieces.append(value[position:match.start()])
-        end = match.end()
-        while end < len(value):
-            char = value[end]
-            if char.isspace():
-                following = value[end:].lstrip()
-                if following.startswith(("https://", "http://")) \
-                        or re.match(r"(?:and|or|then|but)\s+", following, flags=re.IGNORECASE):
-                    break
-            if char in ",;" and (end + 1 == len(value) or value[end + 1].isspace()):
-                break
-            if char in _PATH_TERMINATORS or (char == "." and
-                                               (end + 1 == len(value) or value[end + 1].isspace())):
-                break
-            end += 1
-        pieces.append("[local path redacted]")
-        position = end
-        # Never reinterpret the suffix of an already detected path as math,
-        # even when parentheses/spaces/prose-looking words occur in its name.
-        path_seen = True
-    pieces.append(value[position:])
-    return "".join(pieces)
 
 
 class Gateway:
@@ -260,7 +74,7 @@ class Gateway:
     @staticmethod
     def _document_metadata(record) -> dict:
         return {"document_uri": record.uri, "asset_uri": record.asset_uri,
-                "title": Gateway._clean_text(_redact_local_paths(record.title))[:200],
+                "title": clean_text(_redact_local_paths(record.title))[:200],
                 "media_type": record.media_type, "page_count": record.page_count,
                 "text_origin": record.text_origin,
                 "text_layer_status": record.text_layer_status}
@@ -294,46 +108,9 @@ class Gateway:
             raise GatewayError("STORAGE_UNAVAILABLE", "Asset file ingestion is not configured")
         if type(media_type) is not str or media_type not in {"image/jpeg", "image/png", "image/webp"}:
             raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "File registration supports image assets only")
-        if type(relative_path) is not str or not 1 <= len(relative_path) <= 500 \
-                or "\x00" in relative_path or any(ord(char) < 32 for char in relative_path):
-            raise GatewayError("INVALID_ARGUMENT", "Invalid asset source")
-        windows_path = PureWindowsPath(relative_path)
-        posix_path = PurePosixPath(relative_path)
-        parts = windows_path.parts
-        if windows_path.is_absolute() or posix_path.is_absolute() or windows_path.drive \
-                or not parts or any(part in {"", ".", ".."} or ":" in part for part in parts):
-            raise GatewayError("INVALID_ARGUMENT", "Invalid asset source")
-        root = Path(configured_root)
-        candidate = root.joinpath(*parts)
-        try:
-            if _path_has_reparse_point(root) or _path_has_reparse_point(candidate):
-                raise GatewayError("OUTSIDE_ALLOWLIST", "Asset source is outside the allowed root")
-            canonical_root = root.resolve(strict=True)
-            canonical_file = candidate.resolve(strict=True)
-            if not canonical_file.is_relative_to(canonical_root) or not canonical_file.is_file():
-                raise GatewayError("OUTSIDE_ALLOWLIST", "Asset source is outside the allowed root")
-            with canonical_file.open("rb") as stream:
-                opened_path = _opened_file_path(stream)
-                if opened_path is None:
-                    raise GatewayError("STORAGE_UNAVAILABLE", "Asset source cannot be verified")
-                try:
-                    opened_path = opened_path.resolve(strict=True)
-                except (OSError, RuntimeError):
-                    raise GatewayError("OUTSIDE_ALLOWLIST", "Asset source is outside the allowed root") from None
-                if not opened_path.is_relative_to(canonical_root):
-                    raise GatewayError("OUTSIDE_ALLOWLIST", "Asset source is outside the allowed root")
-                before = _stream_signature(stream)
-                size = before[2]
-                if size <= 0 or size > MAX_IMAGE_BYTES:
-                    raise GatewayError("PAYLOAD_TOO_LARGE", "Asset source exceeds size limit")
-                content = stream.read(MAX_IMAGE_BYTES + 1)
-                if len(content) != size or len(content) > MAX_IMAGE_BYTES \
-                        or _stream_signature(stream) != before:
-                    raise GatewayError("CONFLICT", "Asset source changed during registration")
-        except GatewayError:
-            raise
-        except (OSError, RuntimeError, ValueError):
-            raise GatewayError("RESOURCE_NOT_FOUND", "Asset source was not found") from None
+        content, _ = read_verified_file(
+            configured_root, relative_path, resolve_handle=_opened_file_path, max_bytes=MAX_IMAGE_BYTES,
+            source="Asset", action="registration")
         store = self._documents()
         record = store.register_asset(content, media_type, identity)
         return {"asset": {"asset_uri": record.uri, "media_type": record.media_type,
@@ -359,6 +136,9 @@ class Gateway:
                                          self._decode_asset(raw["content_base64"]),
                                          tuple(pages) if pages is not None else None,
                                          raw.get("supplied_page_origin")))
+        return self._store_documents(entries, identity)
+
+    def _store_documents(self, entries: list[DocumentInput], identity: ReportedIdentity) -> dict:
         store = self._documents()
         records = store.ingest_documents(entries, identity)
         results = [self._document_metadata(record) for record in records]
@@ -374,55 +154,11 @@ class Gateway:
         configured_root = self.config.asset_ingest_root
         if configured_root is None:
             raise GatewayError("STORAGE_UNAVAILABLE", "Document file ingestion is not configured")
-        if type(relative_path) is not str or not 1 <= len(relative_path) <= 500 \
-                or "\x00" in relative_path or any(ord(char) < 32 for char in relative_path):
-            raise GatewayError("INVALID_ARGUMENT", "Invalid document source")
-        windows_path = PureWindowsPath(relative_path)
-        posix_path = PurePosixPath(relative_path)
-        parts = windows_path.parts
-        if windows_path.is_absolute() or posix_path.is_absolute() or windows_path.drive \
-                or not parts or any(part in {"", ".", ".."} or ":" in part for part in parts):
-            raise GatewayError("INVALID_ARGUMENT", "Invalid document source")
-        root = Path(configured_root)
-        candidate = root.joinpath(*parts)
-        try:
-            if _path_has_reparse_point(root) or _path_has_reparse_point(candidate):
-                raise GatewayError("OUTSIDE_ALLOWLIST", "Document source is outside the allowed root")
-            canonical_root = root.resolve(strict=True)
-            canonical_file = candidate.resolve(strict=True)
-            if not canonical_file.is_relative_to(canonical_root) or not canonical_file.is_file():
-                raise GatewayError("OUTSIDE_ALLOWLIST", "Document source is outside the allowed root")
-            with canonical_file.open("rb") as stream:
-                opened_path = _opened_file_path(stream)
-                if opened_path is None:
-                    raise GatewayError("STORAGE_UNAVAILABLE", "Document source cannot be verified")
-                try:
-                    opened_path = opened_path.resolve(strict=True)
-                except (OSError, RuntimeError):
-                    raise GatewayError("OUTSIDE_ALLOWLIST", "Document source is outside the allowed root") from None
-                if not opened_path.is_relative_to(canonical_root):
-                    raise GatewayError("OUTSIDE_ALLOWLIST", "Document source is outside the allowed root")
-                before = _stream_signature(stream)
-                size = before[2]
-                if size <= 0 or size > MAX_PDF_BYTES:
-                    raise GatewayError("PAYLOAD_TOO_LARGE", "Document source exceeds size limit")
-                content = stream.read(MAX_PDF_BYTES + 1)
-                if len(content) != size or len(content) > MAX_PDF_BYTES \
-                        or _stream_signature(stream) != before:
-                    raise GatewayError("CONFLICT", "Document source changed during ingestion")
-        except GatewayError:
-            raise
-        except (OSError, RuntimeError, ValueError):
-            raise GatewayError("RESOURCE_NOT_FOUND", "Document source was not found") from None
-        document_title = title if title is not None else canonical_file.stem
-        store = self._documents()
-        records = store.ingest_documents([
-            DocumentInput(document_title, "application/pdf", content),
-        ], identity)
-        results = [self._document_metadata(record) for record in records]
-        for record, result in zip(records, results, strict=True):
-            result["write_provenance"] = store.get_write_provenance("document", record.uri)
-        return {"documents": results}
+        content, default_title = read_verified_file(
+            configured_root, relative_path, resolve_handle=_opened_file_path, max_bytes=MAX_PDF_BYTES,
+            source="Document", action="ingestion")
+        document_title = title if title is not None else default_title
+        return self._store_documents([DocumentInput(document_title, "application/pdf", content)], identity)
 
     def search_documents(self, query: str, limit: int = 5, offset: int = 0, *,
                          source_ids: list[str] | None = None, page_range: list[int] | None = None) -> dict:
@@ -438,8 +174,8 @@ class Gateway:
                                  f"{item.document_uri}/page/{item.page_number}/image"
                                  if item.media_type == "application/pdf" else None
                              ),
-                             "section": self._clean_text(_redact_local_paths(item.section))[:200],
-                             "snippet": self._clean_text(_redact_local_paths(item.text))[:500]}
+                             "section": clean_text(_redact_local_paths(item.section))[:200],
+                             "snippet": clean_text(_redact_local_paths(item.text))[:500]}
                             for item in page.items]}
 
     def fetch_document(self, document_uri: str) -> dict:
@@ -539,7 +275,7 @@ class Gateway:
     def _safe_wrong_source(source: dict) -> dict:
         source = dict(source)
         for field in ("question_text", "student_answer"):
-            source[field] = Gateway._clean_text(_redact_local_paths(source[field]))[:10_000]
+            source[field] = clean_text(_redact_local_paths(source[field]))[:10_000]
         return source
 
     def register_wrong_answer_source(self, source_uri: str, question_text: str,
@@ -891,7 +627,7 @@ class Gateway:
     def _history_text(value: str, max_length: int) -> str:
         if type(value) is not str:
             raise GatewayError("BACKEND_BAD_OUTPUT", "History backend returned invalid results")
-        return Gateway._clean_text(_redact_local_paths(value))[:max_length]
+        return clean_text(_redact_local_paths(value))[:max_length]
 
     @staticmethod
     def _history_item(item: HistoryItem, *, full: bool) -> dict:
@@ -1025,98 +761,15 @@ class Gateway:
 
     def search_study(self, query: str, limit: int = 5) -> dict:
         self._require_capability("read")
-        query, root = self._validated_study_search(query, limit, 20)
-        try:
-            try:
-                raw_hits = self.study_backend.search(query, limit)
-            except GatewayError as exc:
-                correlation_id = uuid4().hex if exc.code == "INTERNAL_ERROR" else None
-                raise GatewayError(exc.code, _PUBLIC_BACKEND_MESSAGES[exc.code], correlation_id) from None
-            if not isinstance(raw_hits, (list, tuple)) or len(raw_hits) > limit:
-                raise GatewayError("BACKEND_BAD_OUTPUT", "Study backend returned invalid results")
-            from .adapters.study_qmd import QmdSearchResults
-            unavailable = raw_hits.unavailable_source_count if isinstance(raw_hits, QmdSearchResults) else 0
-            if type(unavailable) is not int or not 0 <= unavailable <= limit - len(raw_hits):
-                raise GatewayError("BACKEND_BAD_OUTPUT", "Study backend returned invalid results")
-            backend_name = self.study_backend.name
-            if not isinstance(backend_name, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", backend_name):
-                raise GatewayError("BACKEND_BAD_OUTPUT", "Study backend returned invalid results")
-            safe_hits = [self._safe_hit(root, hit, backend_name) for hit in raw_hits]
-        except GatewayError:
-            raise
-        except TimeoutError:
-            raise GatewayError("BACKEND_TIMEOUT", "Study search timed out") from None
-        except FileNotFoundError:
-            raise GatewayError("QMD_NOT_FOUND", "Study search executable is unavailable") from None
-        except Exception:
-            raise GatewayError("INTERNAL_ERROR", "Study search failed", uuid4().hex) from None
-        return {
-            "backend": backend_name,
-            "truncated": any(hit.truncated for hit in safe_hits),
-            "partial": unavailable > 0,
-            "unavailable_source_count": unavailable,
-            "results": [hit.to_dict() for hit in safe_hits],
-        }
+        return study_service.search(self.config.study_root, self.study_backend, query, limit)
 
-    def _validated_study_search(self, query: str, limit: int, maximum: int) -> tuple[str, Path]:
-        if not isinstance(query, str):
-            raise GatewayError("INVALID_ARGUMENT", "Query must be text")
-        query = query.strip()
-        if not 1 <= len(query) <= 500 or "\x00" in query:
-            raise GatewayError("INVALID_ARGUMENT", "Query length or content is invalid")
-        if type(limit) is not int or not 1 <= limit <= maximum:
-            raise GatewayError("INVALID_ARGUMENT", f"Limit must be an integer from 1 to {maximum}")
-
-        root = self.config.study_root
-        if root is None or not root.is_dir() or not os.access(root, os.R_OK) or self.study_backend is None:
-            raise GatewayError("STUDY_UNAVAILABLE", "Study search is unavailable")
-        return query, root
+    def check_study_quote(self, query: str, citation_key: str, quote: str) -> dict:
+        self._require_capability("read")
+        return study_service.check_quote(self.config.study_root, self.study_backend, query, citation_key, quote)
 
     def study_search_diagnostics(self, query: str, limit: int = 1) -> dict:
         self._require_capability("read")
-        self._validated_study_search(query, limit, 3)
-        from .adapters.study_qmd import QmdStudyBackend
-        if not isinstance(self.study_backend, QmdStudyBackend):
-            raise GatewayError("STUDY_UNAVAILABLE", "Study diagnostics are unavailable")
-        try:
-            return self.study_backend.diagnostics(query.strip(), limit)
-        except Exception:
-            # Never export raw runtime, URI or filesystem exceptions.
-            raise GatewayError("INTERNAL_ERROR", "Study diagnostics failed", uuid4().hex) from None
-
-    def _safe_hit(self, root: Path, hit: BackendStudyHit, backend_name: str) -> SafeStudyResult:
-        if not isinstance(hit, BackendStudyHit):
-            raise GatewayError("BACKEND_BAD_OUTPUT", "Study backend returned invalid results")
-        if not isinstance(hit.title, str) or not isinstance(hit.snippet, str):
-            raise GatewayError("BACKEND_BAD_OUTPUT", "Study backend returned invalid results")
-        score = hit.score
-        numeric_score = None
-        if score is not None:
-            if isinstance(score, bool) or not isinstance(score, (int, float)):
-                raise GatewayError("BACKEND_BAD_OUTPUT", "Study backend returned invalid results")
-            try:
-                numeric_score = float(score)
-            except (OverflowError, TypeError, ValueError):
-                raise GatewayError("BACKEND_BAD_OUTPUT", "Study backend returned invalid results") from None
-            if not math.isfinite(numeric_score):
-                raise GatewayError("BACKEND_BAD_OUTPUT", "Study backend returned invalid results")
-        relative = safe_relative_source_path(root, hit.source_path)
-        title = self._clean_text(_redact_local_paths(hit.title))[:200]
-        snippet = self._clean_text(_redact_local_paths(hit.snippet))
-        truncated = len(snippet) > 500
-        return SafeStudyResult(
-            title=title,
-            snippet=snippet[:500],
-            source_id=f"study:{relative}",
-            source_path=relative,
-            retrieval_backend=backend_name,
-            score=numeric_score,
-            truncated=truncated,
-        )
-
-    @staticmethod
-    def _clean_text(value: str) -> str:
-        return " ".join("".join(" " if unicodedata.category(char).startswith("C") else char for char in value).split())
+        return study_service.diagnostics(self.config.study_root, self.study_backend, query, limit)
 
     def create_memory(self, subject, predicate, value, source_refs, idempotency_key, *, epistemic_status="unverified", verification_note=None, provenance=None):
         from .memory_service import execute

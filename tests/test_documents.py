@@ -1,8 +1,10 @@
 """Only invented documents and bytes; no personal material."""
 
 import hashlib
+import json
 import logging
 import os
+import subprocess
 import sys
 from pathlib import Path
 import sqlite3
@@ -259,6 +261,75 @@ def test_pdf_extracts_real_text_layer_with_page_provenance_and_stable_ids(tmp_pa
     assert chunks[0].uri.startswith("chunk://sha256/")
     assert store.fetch_page(doc.uri, 2).text_origin == "pdf_text_layer"
     assert store.fetch_asset(doc.asset_uri, 0, 8) == pdf[:8]
+
+
+def test_pdf_extraction_does_not_load_document_storage(tmp_path: Path) -> None:
+    # Pytest collection already imports the store. Exercise the parser in a clean interpreter.
+    extract = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from cognivault.adapters._pdf_extraction import PdfExtractor, pdf_document_origin
+parser = PdfExtractor(ocr_available=lambda: True, ocr_page=lambda data, page: f"Scan {page}")
+pages, origins = parser.extract(sys.stdin.buffer.read(), max_ocr_pages=1)
+print(json.dumps([pages, origins, pdf_document_origin(origins), "cognivault.adapters.documents" in sys.modules,
+                  "cognivault.provenance" in sys.modules]))
+"""
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", extract, str(Path(__file__).resolve().parents[1] / "src")],
+        cwd=tmp_path, input=_synthetic_pdf("First", "", "", "Last"), capture_output=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    assert json.loads(result.stdout) == [
+        ["First", "Scan 2", "", "Last"],
+        ["pdf_text_layer", "pdf_ocr_derived", "pdf_ocr_limit_reached", "pdf_text_layer"],
+        "mixed_pdf_text_and_ocr_and_ocr_limit_reached",
+        False, False,
+    ]
+
+
+@pytest.mark.parametrize("invalid, code", [
+    (b"%PDF-1.4\ntruncated", "INVALID_ARGUMENT"),
+    (_synthetic_pdf(" " * 1_000_001, compress=True), "PAYLOAD_TOO_LARGE"),
+], ids=["truncated", "decoded-stream-too-large"])
+def test_pdf_extraction_failure_keeps_entire_batch_out_of_storage(
+    tmp_path: Path, invalid: bytes, code: str,
+) -> None:
+    from cognivault.adapters._pdf_extraction import PdfExtractor
+
+    store = _store(tmp_path)
+    with pytest.raises(GatewayError) as parse_error:
+        PdfExtractor().extract(invalid, max_ocr_pages=0)
+    assert parse_error.value.code == code
+    with pytest.raises(GatewayError) as store_error:
+        store.ingest_documents([
+            DocumentInput("First", "application/pdf", _synthetic_pdf("First page")),
+            DocumentInput("Invalid", "application/pdf", invalid),
+        ])
+    assert store_error.value.to_dict() == parse_error.value.to_dict()
+    assert not store.database_path.exists()
+    assert list(store.asset_root.iterdir()) == []
+
+
+def test_pdf_title_conflict_rolls_back_pages_blobs_and_index(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    existing = store.ingest_documents([
+        DocumentInput("Existing", "application/pdf", _synthetic_pdf("Original page")),
+    ])[0]
+    pdf = _synthetic_pdf("Uncommitted page")
+    digest = hashlib.sha256(pdf).hexdigest()
+    with pytest.raises(GatewayError) as conflict:
+        store.ingest_documents([
+            DocumentInput("First", "application/pdf", pdf),
+            DocumentInput("Different", "application/pdf", pdf),
+        ])
+    assert conflict.value.code == "CONFLICT"
+    assert store.search("Original").items[0].document_uri == existing.uri
+    assert store.search("Uncommitted").total == 0
+    assert store.fetch_asset_record("asset://sha256/" + digest) is None
+    assert not (store.asset_root / digest[:2] / digest).exists()
+    uri = "document://sha256/" + hashlib.sha256(("application/pdf\x00" + digest).encode()).hexdigest()
+    assert store.fetch_document(uri) is None
+    assert store.fetch_page(uri, 1) is None
 
 
 def test_pdf_supports_realistic_multi_hundred_page_provenance_boundary(tmp_path: Path) -> None:
@@ -863,6 +934,32 @@ def test_page_ocr_receives_explicit_tessdata_path(tmp_path: Path, monkeypatch) -
                       "tessdata": str(tessdata)}]
 
 
+def test_pdf_rendering_and_ocr_reject_oversized_pages_before_rasterizing(tmp_path: Path, monkeypatch) -> None:
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from cognivault.adapters import _pdf_rendering
+
+    class SyntheticDocument:
+        needs_pass = False
+
+        def __getitem__(self, index):
+            assert index == 1
+            return SimpleNamespace(rect=SimpleNamespace(width=2_000, height=2_000))
+
+    monkeypatch.setenv("TESSDATA_PREFIX", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "pymupdf", SimpleNamespace(
+        open=lambda **_kwargs: nullcontext(SyntheticDocument()),
+    ))
+    for operation, pages in (
+        (_pdf_rendering.render_pdf_page, 2),
+        (_pdf_rendering.ocr_pdf_page, 2),
+        (_pdf_rendering.ocr_pdf_pages, (2,)),
+    ):
+        with pytest.raises(GatewayError) as error:
+            operation(b"synthetic PDF bytes", pages)
+        assert error.value.code == "PAYLOAD_TOO_LARGE"
+
+
 @pytest.mark.parametrize("contents", [("Synthetic readable page", ""), ("", "Synthetic readable page")])
 def test_document_origin_discloses_ocr_unavailable_in_mixed_page_order(
     tmp_path: Path, monkeypatch, contents: tuple[str, str],
@@ -932,6 +1029,21 @@ def test_pdf_ocr_total_batch_is_bounded(tmp_path: Path, monkeypatch) -> None:
     assert len(documents_saved) == 3
     assert len(calls) == documents.MAX_OCR_PAGES_PER_BATCH
     assert store.fetch_page(documents_saved[2].uri, 1).text_origin == "pdf_ocr_limit_reached"
+
+
+def test_exhausted_ocr_budget_stays_exhausted_after_runtime_recovers(tmp_path: Path, monkeypatch) -> None:
+    store = _store(tmp_path)
+    availability = iter([True, True, False, True])
+    monkeypatch.setattr(documents, "_ocr_runtime_available", lambda: next(availability))
+    monkeypatch.setattr(documents, "_ocr_pdf_page", lambda *_: "Synthetic OCR text")
+    pdf = _synthetic_pdf(*([""] * 8))
+    saved = store.ingest_documents([
+        DocumentInput(f"Scan {i}", "application/pdf", pdf + f"\n% synthetic-source-{i}".encode())
+        for i in range(4)
+    ])
+    assert store.fetch_page(saved[2].uri, 1).text_origin == "pdf_ocr_unavailable"
+    assert {p.text_origin for p in store.pages(saved[3].uri)} == {"pdf_ocr_limit_reached"}
+    assert store.search("Synthetic OCR text", limit=20).total == 16
 
 
 def test_pdf_ocr_failed_attempts_count_toward_batch_limit(tmp_path: Path, monkeypatch) -> None:

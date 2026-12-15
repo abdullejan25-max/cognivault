@@ -1,121 +1,53 @@
 """Explicit local asset and document registry with deterministic text extraction."""
 
 import hashlib
-import contextvars
-from io import BytesIO
-from contextlib import closing, contextmanager
+from contextlib import closing
 import os
 from pathlib import Path
 import re
 import sqlite3
 import stat
 import unicodedata
-from threading import RLock
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from pypdf import PdfReader, apply_configuration
-from pypdf.errors import LimitReachedError
-from pypdf.generic import (ArrayObject, ContentStream, DecodedStreamObject, DictionaryObject,
-                           EncodedStreamObject, IndirectObject)
-import pypdf._page as pypdf_page
-
 from ..contracts import GatewayError
 from ..provenance import (ReportedIdentity, ensure_provenance_schema, get_provenance,
                           insert_provenance)
+from ._pdf_extraction import (
+    MAX_PAGES, MAX_PAGE_TEXT, MAX_PDF_BYTES, MAX_TOTAL_TEXT, OCR_CANDIDATE_ORIGINS,
+    PdfExtractor, PdfReader, _preflight_pdf_streams, pdf_document_origin as _document_origin,
+)
+from ._pdf_rendering import (
+    ocr_pdf_page as _ocr_pdf_page,
+    ocr_pdf_pages as _ocr_pdf_pages,
+    ocr_runtime_available as _ocr_runtime_available,
+    render_pdf_page,
+)
+from ._substring_search import MAX_SEARCH_OFFSET, SubstringIndex, search_page, search_snapshot
+
+# Keep existing parser diagnostics and limits importable from this adapter.
+from ._pdf_extraction import (
+    MAX_PDF_DECODED_BYTES, MAX_PDF_FONT_STREAM_BYTES, MAX_PDF_FORM_EXPANSION_BYTES,
+    MAX_PDF_PAGE_TREE_ENTRIES, MAX_PDF_RESOURCE_VISITS, MAX_PDF_STREAM_BYTES,
+    MAX_XFORM_INVOCATIONS, _normalize_pdf_font_objects, _pdf_decode_budget,
+    _resolve_pdf_object, _suspicious_text_layer, pypdf_page,
+)
+from ._pdf_rendering import MAX_OCR_PIXELS, MAX_RENDER_BYTES, MAX_RENDER_PIXELS, PAGE_RENDER_DPI
 
 
 MAX_ASSET_BYTES = 2_097_152
 MAX_IMAGE_BYTES = 32 * 1024 * 1024
-MAX_PDF_BYTES = 64 * 1024 * 1024
-MAX_PAGE_TEXT = 100_000
-MAX_TOTAL_TEXT = 1_000_000
-MAX_PAGES = 999
 MAX_OCR_PAGES = 8
 MAX_OCR_PAGES_PER_BATCH = 16
-MAX_OCR_PIXELS = 12_000_000
-MAX_RENDER_PIXELS = 6_000_000
-MAX_RENDER_BYTES = 4 * 1024 * 1024
-PAGE_RENDER_DPI = 144
-MAX_PDF_STREAM_BYTES = 1_000_000
-MAX_PDF_FONT_STREAM_BYTES = 4_000_000
-MAX_PDF_DECODED_BYTES = 32_000_000
-MAX_PDF_FORM_EXPANSION_BYTES = 32_000_000
-MAX_PDF_PAGE_TREE_ENTRIES = MAX_PAGES * 32
-MAX_XFORM_INVOCATIONS = 64
-MAX_PDF_RESOURCE_VISITS = 2_048
 MAX_BATCH = 16
 MAX_FETCH_BYTES = 65_536
+_CHUNK_INDEX = SubstringIndex("chunk_search", "chunks", "uri", "s.text")
 _MEDIA = frozenset({"text/plain", "application/pdf", "image/png", "image/jpeg", "image/webp", "application/octet-stream"})
-_PDF_LOG_CONTEXT: contextvars.ContextVar[object | None] = contextvars.ContextVar("pdf_log_context", default=None)
-_PDF_DECODE_BUDGET: contextvars.ContextVar[object | None] = contextvars.ContextVar(
-    "pdf_decode_budget", default=None
-)
-_PDF_DECODED_STREAM_ORIGIN: contextvars.ContextVar[object | None] = contextvars.ContextVar(
-    "pdf_decoded_stream_origin", default=None
-)
-_PDF_LOG_LOCK = RLock()
-
 
 _DOC_URI = re.compile(r"document://sha256/[0-9a-f]{64}\Z")
 _ASSET_URI = re.compile(r"asset://sha256/[0-9a-f]{64}\Z")
-
-
-class _PdfDecodedStreamBudget:
-    def __init__(self) -> None:
-        self.streams: dict[int, object] = {}
-        self.decoded_bytes = 0
-
-
-_ORIGINAL_DECODED_STREAM_GET_DATA = DecodedStreamObject.get_data
-_ORIGINAL_ENCODED_STREAM_GET_DATA = EncodedStreamObject.get_data
-
-
-# PdfReader decodes XRef and object streams during construction, before the
-# page/Form/font preflight can inspect them. Count both encoded and already-
-# decoded streams so early XRef/ObjStm bytes share the aggregate budget too.
-def _record_pdf_decoded_stream(stream, size: int) -> None:
-    budget = _PDF_DECODE_BUDGET.get()
-    if not isinstance(budget, _PdfDecodedStreamBudget) or id(stream) in budget.streams:
-        return
-    if budget.decoded_bytes + size > MAX_PDF_DECODED_BYTES:
-        raise LimitReachedError("PDF decoded streams exceed total size limit")
-    budget.streams[id(stream)] = stream
-    budget.decoded_bytes += size
-
-
-def _bounded_decoded_stream_get_data(stream) -> bytes:
-    data = _ORIGINAL_DECODED_STREAM_GET_DATA(stream)
-    origin = _PDF_DECODED_STREAM_ORIGIN.get()
-    # Count an encoded stream by its stable source identity, but only when the
-    # decoded object is that stream's own cached/returned expansion. Nested
-    # decoded streams (for example JBIG2Globals) retain their own identities.
-    accounting_stream = origin if origin is not None and origin.decoded_self is stream else stream
-    _record_pdf_decoded_stream(accounting_stream, len(data))
-    return data
-
-
-def _bounded_encoded_stream_get_data(stream) -> bytes:
-    token = _PDF_DECODED_STREAM_ORIGIN.set(stream)
-    try:
-        return _ORIGINAL_ENCODED_STREAM_GET_DATA(stream)
-    finally:
-        _PDF_DECODED_STREAM_ORIGIN.reset(token)
-
-
-DecodedStreamObject.get_data = _bounded_decoded_stream_get_data
-EncodedStreamObject.get_data = _bounded_encoded_stream_get_data
-
-
-@contextmanager
-def _pdf_decode_budget():
-    budget = _PdfDecodedStreamBudget()
-    token = _PDF_DECODE_BUDGET.set(budget)
-    try:
-        yield budget
-    finally:
-        _PDF_DECODE_BUDGET.reset(token)
 
 
 def _is_reparse_point(path: Path) -> bool:
@@ -297,454 +229,15 @@ def _validate_asset(data: bytes, media_type: str) -> tuple[str, str]:
     return digest, "asset://sha256/" + digest
 
 
-def _ocr_pdf_page(content: bytes, page_number: int) -> str:
-    """Run optional local Tesseract OCR for one 1-based page; never interpret its text."""
-    try:
-        import pymupdf
-    except ImportError:
-        raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "PDF OCR support is not installed") from None
-    try:
-        with pymupdf.open(stream=content, filetype="pdf") as document:
-            page = document[page_number - 1]
-            pixels = page.rect.width * page.rect.height * (300 / 72) ** 2
-            if pixels > MAX_OCR_PIXELS:
-                raise GatewayError("PAYLOAD_TOO_LARGE", "OCR page exceeds size limit")
-            textpage = page.get_textpage_ocr(language="chi_sim+eng", dpi=300, full=True,
-                                             tessdata=str(_tessdata_path(pymupdf)))
-            return page.get_text("text", textpage=textpage)
-    except GatewayError:
-        raise
-    except Exception:
-        raise GatewayError("INVALID_ARGUMENT", "PDF page OCR could not be completed") from None
-
-
-def _ocr_pdf_pages(content: bytes, page_numbers: tuple[int, ...]) -> dict[int, str]:
-    """OCR a bounded batch while opening and parsing the PDF only once."""
-    try:
-        import pymupdf
-    except ImportError:
-        raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "PDF OCR support is not installed") from None
-    try:
-        with pymupdf.open(stream=content, filetype="pdf") as document:
-            if document.needs_pass and not document.authenticate(""):
-                raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "PDF requires an unavailable password")
-            results = {}
-            tessdata = str(_tessdata_path(pymupdf))
-            for number in page_numbers:
-                page = document[number - 1]
-                pixels = page.rect.width * page.rect.height * (300 / 72) ** 2
-                if pixels > MAX_OCR_PIXELS:
-                    raise GatewayError("PAYLOAD_TOO_LARGE", "OCR page exceeds size limit")
-                textpage = page.get_textpage_ocr(language="chi_sim+eng", dpi=300,
-                                                 full=True, tessdata=tessdata)
-                results[number] = page.get_text("text", textpage=textpage)
-            return results
-    except GatewayError:
-        raise
-    except Exception:
-        raise GatewayError("INVALID_ARGUMENT", "PDF page OCR could not be completed") from None
-
-
-def _tessdata_path(pymupdf) -> Path:
-    configured = os.environ.get("TESSDATA_PREFIX")
-    return Path(configured) if configured else Path(pymupdf.get_tessdata())
-
-
-def _ocr_runtime_available() -> bool:
-    """Check PyMuPDF and language data; a Tesseract CLI on PATH is not required."""
-    try:
-        import pymupdf
-    except ImportError:
-        return False
-    try:
-        tessdata = _tessdata_path(pymupdf)
-        return all((tessdata / f"{language}.traineddata").is_file()
-                   for language in ("eng", "chi_sim"))
-    except Exception:
-        return False
-
-
-def _resolve_pdf_object(value):
-    seen: set[int] = set()
-    for _ in range(64):
-        if not hasattr(value, "get_object"):
-            return value
-        if id(value) in seen:
-            raise GatewayError("INVALID_ARGUMENT", "Cyclic PDF references are unsupported")
-        seen.add(id(value))
-        resolved = value.get_object()
-        if resolved is value:
-            return value
-        value = resolved
-    raise GatewayError("INVALID_ARGUMENT", "PDF reference chain exceeds limit")
-
-
-def _inherited_pdf_resources(value):
-    if hasattr(value, "get_inherited"):
-        return value.get_inherited(key="/Resources", default=None)
-    return value.get("/Resources") if hasattr(value, "get") else None
-
-
-def _normalize_pdf_font_objects(reader) -> None:
-    """Resolve bounded indirect font-metric members before pypdf text extraction.
-
-    pypdf currently assumes array members in some valid font dictionaries are
-    direct objects. This is particularly visible for /W, /Widths and
-    /Encoding /Differences emitted by document generators.
-    """
-    visited_values: set[int] = set()
-    visited_resources: set[int] = set()
-    visits = [0]
-
-    def normalize(value, depth: int = 0):
-        visits[0] += 1
-        if visits[0] > 100_000 or depth > 48:
-            raise GatewayError("PAYLOAD_TOO_LARGE", "PDF font structure exceeds size limit")
-        if isinstance(value, IndirectObject):
-            return normalize(value.get_object(), depth + 1)
-        if id(value) in visited_values:
-            return value
-        if isinstance(value, ArrayObject):
-            visited_values.add(id(value))
-            for index, member in enumerate(value):
-                resolved = normalize(member, depth + 1)
-                if resolved is not member:
-                    value[index] = resolved
-        elif isinstance(value, DictionaryObject) and not hasattr(value, "get_data"):
-            visited_values.add(id(value))
-            for key in tuple(value.keys()):
-                member = value[key]
-                resolved = normalize(member, depth + 1)
-                if resolved is not member:
-                    value[key] = resolved
-        return value
-
-    def visit_resources(value, depth: int = 0) -> None:
-        if value is None:
-            return
-        resources = _resolve_pdf_object(value)
-        if id(resources) in visited_resources:
-            return
-        if depth > 32 or len(visited_resources) >= MAX_PDF_RESOURCE_VISITS:
-            raise GatewayError("PAYLOAD_TOO_LARGE", "PDF font resources exceed size limit")
-        visited_resources.add(id(resources))
-        fonts = _resolve_pdf_object(resources.get("/Font"))
-        if hasattr(fonts, "values"):
-            for font_ref in fonts.values():
-                font = _resolve_pdf_object(font_ref)
-                normalize(font)
-        xobjects = _resolve_pdf_object(resources.get("/XObject"))
-        if hasattr(xobjects, "values"):
-            for reference in xobjects.values():
-                obj = _resolve_pdf_object(reference)
-                if hasattr(obj, "get") and obj.get("/Subtype") == "/Form":
-                    visit_resources(_inherited_pdf_resources(obj), depth + 1)
-
-    for page in reader.pages:
-        if hasattr(page, "get") or hasattr(page, "get_inherited"):
-            visit_resources(_inherited_pdf_resources(page))
-
-
-def _preflight_pdf_streams(reader) -> tuple[bool, ...]:
-    """Bound decoded page/Form/font streams before extraction can cache or expand them."""
-    seen: set[int] = set()
-    stream_sizes: dict[int, int] = {}
-    page_form_overflow: list[bool] = []
-
-    def count_stream(stream, maximum: int = MAX_PDF_STREAM_BYTES) -> int:
-        stream = _resolve_pdf_object(stream)
-        if not hasattr(stream, "get_data"):
-            return 0
-        if id(stream) in seen:
-            size = stream_sizes[id(stream)]
-            if size > maximum:
-                raise GatewayError("PAYLOAD_TOO_LARGE", "PDF stream exceeds size limit")
-            return size
-        seen.add(id(stream))
-        data = stream.get_data()
-        size = len(data)
-        if hasattr(stream, "decoded_self"):
-            stream.decoded_self = None
-        if size > maximum:
-            raise GatewayError("PAYLOAD_TOO_LARGE", "PDF stream exceeds size limit")
-        try:
-            _record_pdf_decoded_stream(stream, size)
-        except LimitReachedError:
-            raise GatewayError("PAYLOAD_TOO_LARGE", "PDF decoded content exceeds size limit") from None
-        stream_sizes[id(stream)] = size
-        return size
-
-    def count_font_descriptor(font) -> None:
-        descriptor = _resolve_pdf_object(font.get("/FontDescriptor")) \
-            if hasattr(font, "get") and font.get("/FontDescriptor") is not None else None
-        if descriptor is None:
-            return
-        for key in ("/FontFile", "/FontFile2", "/FontFile3"):
-            if key in descriptor:
-                count_stream(descriptor[key], MAX_PDF_FONT_STREAM_BYTES)
-
-    def count_font_streams(resources) -> None:
-        resources = _resolve_pdf_object(resources)
-        fonts = _resolve_pdf_object(resources.get("/Font")) if resources is not None else None
-        if not hasattr(fonts, "values"):
-            return
-        for reference in fonts.values():
-            font = _resolve_pdf_object(reference)
-            to_unicode = font.get("/ToUnicode") if hasattr(font, "get") else None
-            count_stream(to_unicode, MAX_PDF_FONT_STREAM_BYTES)
-            encoding = font.get("/Encoding") if hasattr(font, "get") else None
-            encoding = _resolve_pdf_object(encoding) if encoding is not None else None
-            if hasattr(encoding, "get_data"):
-                count_stream(encoding, MAX_PDF_FONT_STREAM_BYTES)
-            descendants = _resolve_pdf_object(font.get("/DescendantFonts")) \
-                if hasattr(font, "get") and font.get("/DescendantFonts") is not None else ()
-            for child_reference in descendants:
-                child = _resolve_pdf_object(child_reference)
-                count_font_descriptor(child)
-            count_font_descriptor(font)
-
-    def visit_resources(resources, active_resources: set[int], active_forms: set[int],
-                        visits: list[int], depth: int = 0) -> int:
-        resources = _resolve_pdf_object(resources)
-        if resources is None:
-            return 0
-        resource_id = id(resources)
-        if resource_id in active_resources:
-            raise GatewayError("INVALID_ARGUMENT", "Cyclic PDF resources are unsupported")
-        if depth > 32:
-            raise GatewayError("PAYLOAD_TOO_LARGE", "PDF resource nesting exceeds limit")
-        visits[0] += 1
-        if visits[0] > MAX_PDF_RESOURCE_VISITS:
-            raise GatewayError("PAYLOAD_TOO_LARGE", "PDF resource count exceeds limit")
-        active_resources.add(resource_id)
-        count_font_streams(resources)
-        xobjects = _resolve_pdf_object(resources.get("/XObject"))
-        if not hasattr(xobjects, "items"):
-            active_resources.remove(resource_id)
-            return 0
-        form_total = 0
-        for _name, reference in xobjects.items():
-            obj = _resolve_pdf_object(reference)
-            if obj.get("/Subtype") == "/Form":
-                decoded_size = count_stream(obj)
-                form_id = id(obj)
-                if form_id in active_forms:
-                    raise GatewayError("INVALID_ARGUMENT", "Cyclic PDF form resources are unsupported")
-                form_total += decoded_size
-                if form_total * MAX_XFORM_INVOCATIONS > MAX_PDF_FORM_EXPANSION_BYTES:
-                    raise GatewayError("PAYLOAD_TOO_LARGE", "PDF form expansion exceeds size limit")
-                active_forms.add(form_id)
-                form_total += visit_resources(_inherited_pdf_resources(obj), active_resources,
-                                              active_forms, visits, depth + 1)
-                active_forms.remove(form_id)
-        active_resources.remove(resource_id)
-        return form_total
-
-    def count_form_invocations(streams, resources, active_forms: set[int], calls: list[int]) -> bool:
-        if streams is None:
-            return False
-        operations = ContentStream(streams, reader).operations
-        resources = _resolve_pdf_object(resources)
-        xobjects = _resolve_pdf_object(resources.get("/XObject")) if resources is not None else None
-        for operands, operator in operations:
-            if operator != b"Do" or not operands or not hasattr(xobjects, "get"):
-                continue
-            obj = _resolve_pdf_object(xobjects.get(str(operands[0])))
-            if not hasattr(obj, "get") or obj.get("/Subtype") != "/Form":
-                continue
-            calls[0] += 1
-            if calls[0] > MAX_XFORM_INVOCATIONS:
-                return True
-            form_id = id(obj)
-            if form_id in active_forms:
-                raise GatewayError("INVALID_ARGUMENT", "Cyclic PDF form resources are unsupported")
-            active_forms.add(form_id)
-            nested_resources = _inherited_pdf_resources(obj)
-            if count_form_invocations(obj, nested_resources, active_forms, calls):
-                active_forms.remove(form_id)
-                return True
-            active_forms.remove(form_id)
-        return False
-
-    for page in reader.pages:
-        contents = _resolve_pdf_object(page.get("/Contents"))
-        if isinstance(contents, (list, tuple)):
-            for stream in contents:
-                count_stream(stream)
-        else:
-            count_stream(contents)
-        inherited_resources = _inherited_pdf_resources(page)
-        visit_resources(inherited_resources, set(), set(), [0])
-        contents = page.get("/Contents")
-        try:
-            page_form_overflow.append(count_form_invocations(contents, inherited_resources, set(), [0]))
-        except GatewayError:
-            raise
-        except Exception:
-            # A damaged content/Form stream is eligible for OCR rather than partial extraction.
-            page_form_overflow.append(True)
-    return tuple(page_form_overflow)
-
-
 def _extract_pdf_pages(content: bytes, max_ocr_pages: int) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    try:
-        with _pdf_decode_budget(), apply_configuration(
-            maximum_declared_stream_length=MAX_PDF_BYTES,
-            array_based_stream_maximum_output_length=MAX_PDF_FONT_STREAM_BYTES,
-            zlib_maximum_output_length=MAX_PDF_FONT_STREAM_BYTES,
-            lzw_maximum_output_length=MAX_PDF_FONT_STREAM_BYTES,
-            run_length_maximum_output_length=MAX_PDF_FONT_STREAM_BYTES,
-            jbig2_maximum_output_length=MAX_PDF_FONT_STREAM_BYTES,
-            image_maximum_buffer_size=MAX_PDF_STREAM_BYTES,
-            xmp_maximum_input_length=MAX_PDF_STREAM_BYTES,
-            xmp_maximum_element_count=10_000,
-            page_tree_maximum_entries=MAX_PDF_PAGE_TREE_ENTRIES,
-            page_tree_maximum_depth=32,
-            outline_maximum_entries=10_000,
-            outline_maximum_depth=32,
-            xform_maximum_invocations_per_extraction=MAX_XFORM_INVOCATIONS,
-        ):
-            reader = PdfReader(BytesIO(content), strict=True, root_object_recovery_limit=2_048)
-            if reader.is_encrypted:
-                try:
-                    decrypted = reader.decrypt("")
-                except Exception:
-                    decrypted = 0
-                if not decrypted:
-                    raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "PDF requires an unavailable password")
-            page_count = len(reader.pages)
-            if not 1 <= page_count <= MAX_PAGES:
-                raise GatewayError("PAYLOAD_TOO_LARGE", "Document page count exceeds limit")
-            _normalize_pdf_font_objects(reader)
-            page_form_overflow = _preflight_pdf_streams(reader)
-            pages: list[str] = []
-            origins: list[str] = []
-            no_text_pages: list[int] = []
-            suspicious_pages: list[int] = []
-            total_text_bytes = 0
-            for number, (page, xform_limit_exceeded) in enumerate(
-                    zip(reader.pages, page_form_overflow, strict=True), 1):
-                if xform_limit_exceeded:
-                    text = ""
-                else:
-                    token = object()
-                    capture = [False]
-                    with _PDF_LOG_LOCK:
-                        original_warning = pypdf_page.logger_warning
-                        context_token = _PDF_LOG_CONTEXT.set(token)
-
-                        def capture_warning(message: str, *, source: str, **values) -> None:
-                            if (_PDF_LOG_CONTEXT.get() is token and source == "pypdf._page"
-                                    and message.startswith(("Impossible to decode XFormObject", "Exceeded ",
-                                                            "Detected cyclic form XObject reference"))):
-                                capture[0] = True
-                            original_warning(message, source=source, **values)
-
-                        pypdf_page.logger_warning = capture_warning
-                        try:
-                            text = page.extract_text() or ""
-                        except LimitReachedError:
-                            raise GatewayError("PAYLOAD_TOO_LARGE", "PDF content stream exceeds size limit") from None
-                        except Exception:
-                            text = ""
-                        finally:
-                            pypdf_page.logger_warning = original_warning
-                            _PDF_LOG_CONTEXT.reset(context_token)
-                    if capture[0]:
-                        text = ""
-                if xform_limit_exceeded:
-                    text = ""
-                if text.strip() and not _suspicious_text_layer(text):
-                    page_bytes = len(text.encode("utf-8"))
-                    if page_bytes > MAX_PAGE_TEXT:
-                        raise GatewayError("PAYLOAD_TOO_LARGE", "Document page exceeds size limit")
-                    total_text_bytes += page_bytes
-                    if total_text_bytes > MAX_TOTAL_TEXT:
-                        raise GatewayError("PAYLOAD_TOO_LARGE", "Document text exceeds size limit")
-                    pages.append(text)
-                    origins.append("pdf_text_layer")
-                elif text.strip():
-                    # Never index clearly broken Unicode maps as if they were source text.
-                    pages.append("")
-                    origins.append("pdf_text_layer_suspicious")
-                    suspicious_pages.append(number)
-                else:
-                    pages.append("")
-                    origins.append("pdf_ocr_unavailable")
-                    no_text_pages.append(number)
-
-            if no_text_pages or suspicious_pages:
-                if not _ocr_runtime_available():
-                    for number in no_text_pages:
-                        origins[number - 1] = "pdf_ocr_unavailable"
-                else:
-                    # Spend the bounded OCR budget on image-only pages first, then
-                    # use the remainder to recover pages with suspicious text maps.
-                    selected = no_text_pages[:max_ocr_pages]
-                    selected.extend(suspicious_pages[:max(0, max_ocr_pages - len(selected))])
-                    for number in no_text_pages[max_ocr_pages:]:
-                        origins[number - 1] = "pdf_ocr_limit_reached"
-                    for number in selected:
-                        try:
-                            pages[number - 1] = _ocr_pdf_page(content, number)
-                            origins[number - 1] = (
-                                "pdf_ocr_derived" if pages[number - 1].strip() else "pdf_ocr_empty"
-                            )
-                        except GatewayError as error:
-                            if error.code == "INVALID_ARGUMENT":
-                                origins[number - 1] = "pdf_ocr_failed"
-                                continue
-                            if error.code != "UNSUPPORTED_MEDIA_TYPE":
-                                raise
-                            origins[number - 1] = (
-                                "pdf_ocr_unavailable" if number in no_text_pages
-                                else "pdf_text_layer_suspicious"
-                            )
-                            for remaining in selected[selected.index(number) + 1:]:
-                                if remaining in no_text_pages:
-                                    origins[remaining - 1] = "pdf_ocr_unavailable"
-                            break
-            return tuple(pages), tuple(origins)
-    except GatewayError:
-        raise
-    except LimitReachedError:
-        raise GatewayError("PAYLOAD_TOO_LARGE", "PDF stream exceeds size limit") from None
-    except Exception:
-        raise GatewayError("INVALID_ARGUMENT", "PDF could not be parsed") from None
-
-
-def _document_origin(page_origins: tuple[str, ...]) -> str:
-    unique = set(page_origins)
-    if len(unique) == 1:
-        return page_origins[0]
-    aggregate_parts = []
-    if "pdf_text_layer" in unique:
-        aggregate_parts.append("text")
-    if "pdf_ocr_derived" in unique:
-        aggregate_parts.append("ocr")
-    if "pdf_ocr_empty" in unique:
-        aggregate_parts.append("ocr_empty")
-    if "pdf_text_layer_suspicious" in unique:
-        aggregate_parts.append("suspicious")
-    if "pdf_ocr_unavailable" in unique:
-        aggregate_parts.append("ocr_unavailable")
-    if "pdf_ocr_limit_reached" in unique:
-        aggregate_parts.append("ocr_limit_reached")
-    if "pdf_ocr_failed" in unique:
-        aggregate_parts.append("ocr_failed")
-    if aggregate_parts:
-        return "mixed_pdf_" + "_and_".join(aggregate_parts)
-    if "pdf_text_layer_suspicious" in unique:
-        if "pdf_text_layer" in unique and "pdf_ocr_derived" in unique:
-            return "mixed_pdf_text_ocr_and_suspicious"
-        if "pdf_text_layer" in unique:
-            return "mixed_pdf_text_and_suspicious"
-        if "pdf_ocr_derived" in unique:
-            return "mixed_ocr_and_suspicious"
-        return "pdf_text_layer_suspicious"
-    if unique == {"pdf_text_layer", "pdf_ocr_derived"}:
-        return "mixed_pdf_text_and_ocr"
-    return page_origins[0]
+    """Resolve the adapter's existing reader and OCR hooks for each extraction."""
+    extractor = PdfExtractor(
+        reader_factory=PdfReader,
+        preflight=_preflight_pdf_streams,
+        ocr_available=_ocr_runtime_available,
+        ocr_page=_ocr_pdf_page,
+    )
+    return extractor.extract(content, max_ocr_pages)
 
 
 def _text_layer_status(origin: str) -> str:
@@ -765,32 +258,6 @@ def _text_layer_status(origin: str) -> str:
     if "pdf_text_layer" in origin:
         return "unverified"
     return "not_applicable"
-
-
-def _suspicious_text_layer(text: str) -> bool:
-    """Conservatively flag deterministic Unicode corruption; never infer semantics."""
-    if not text:
-        return False
-    characters = [character for character in text if not character.isspace()]
-    if not characters:
-        return False
-    private_use = sum(unicodedata.category(character) == "Co" for character in characters)
-    replacements = sum(character == "\ufffd" for character in characters)
-    controls = sum(unicodedata.category(character) == "Cc" for character in characters)
-    printable = sum(character.isprintable() for character in characters)
-    if replacements or controls:
-        return True
-    if private_use and private_use / len(characters) >= 0.02:
-        return True
-    if len(characters) >= 20 and printable / len(characters) < 0.85:
-        return True
-    if len(characters) >= 16:
-        frequencies = {}
-        for character in characters:
-            frequencies[character] = frequencies.get(character, 0) + 1
-        if len(frequencies) <= 2 and max(frequencies.values()) / len(characters) >= 0.75:
-            return True
-    return False
 
 
 def _normalize_pages(item: DocumentInput, max_ocr_pages: int = MAX_OCR_PAGES
@@ -930,6 +397,9 @@ class SQLiteDocumentStore:
                 PRIMARY KEY(document_uri, page_number));
             CREATE TABLE IF NOT EXISTS chunks(uri TEXT PRIMARY KEY, document_uri TEXT NOT NULL,
                 page_number INTEGER NOT NULL, section TEXT NOT NULL, text TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS chunks_source_page
+                ON chunks(document_uri, page_number, uri);
+            CREATE INDEX IF NOT EXISTS chunks_page ON chunks(page_number, document_uri);
             CREATE TABLE IF NOT EXISTS operation_audit(
                 audit_id INTEGER PRIMARY KEY, operation TEXT NOT NULL, resource_type TEXT NOT NULL,
                 resource_id TEXT NOT NULL, occurred_at TEXT NOT NULL, outcome TEXT NOT NULL);
@@ -1086,7 +556,9 @@ class SQLiteDocumentStore:
                                    + page_origins.count("pdf_ocr_empty")
                                    + page_origins.count("pdf_ocr_failed")
                                    + int("pdf_ocr_unavailable" in page_origins))
-            remaining_ocr_pages -= attempted_ocr_pages
+            # An unavailable runtime may still report unavailable pages after exhaustion.
+            # A negative slice would re-enable OCR if the runtime later recovered.
+            remaining_ocr_pages = max(0, remaining_ocr_pages - attempted_ocr_pages)
             batch_bytes += len(item.content) + sum(len(p.encode("utf-8")) for p in pages)
             if batch_bytes > MAX_PDF_BYTES + MAX_TOTAL_TEXT:
                 raise GatewayError("PAYLOAD_TOO_LARGE", "Document batch exceeds limit")
@@ -1133,6 +605,7 @@ class SQLiteDocumentStore:
                     results.append(DocumentRecord(uri, asset_uri, item.title, item.media_type,
                                                   len(pages), origin))
                     _audit(con, "ingest_document", "document", uri)
+                _CHUNK_INDEX.refresh(con)
             return tuple(results)
         except (sqlite3.Error, OSError):
             for path in created:
@@ -1202,14 +675,12 @@ class SQLiteDocumentStore:
                 or type(limit) is not int or not 1 <= limit <= MAX_PAGES \
                 or type(offset) is not int or not 0 <= offset <= MAX_PAGES:
             raise GatewayError("INVALID_ARGUMENT", "Invalid OCR candidate query")
-        candidate_origins = ("pdf_text_layer_suspicious", "pdf_ocr_limit_reached",
-                             "pdf_ocr_unavailable", "pdf_ocr_failed")
-        placeholders = ",".join("?" for _ in candidate_origins)
+        placeholders = ",".join("?" for _ in OCR_CANDIDATE_ORIGINS)
         with closing(self._connect()) as con:
             rows = con.execute(
                 f"SELECT page_number FROM pages WHERE document_uri = ? "
                 f"AND text_origin IN ({placeholders}) ORDER BY page_number LIMIT ? OFFSET ?",
-                (uri, *candidate_origins, limit, offset),
+                (uri, *OCR_CANDIDATE_ORIGINS, limit, offset),
             ).fetchall()
             if not rows and con.execute("SELECT 1 FROM documents WHERE uri = ?", (uri,)).fetchone() is None:
                 raise GatewayError("RESOURCE_NOT_FOUND", "Document was not found")
@@ -1230,12 +701,10 @@ class SQLiteDocumentStore:
             raise GatewayError("RESOURCE_NOT_FOUND", "Document was not found")
         if document.media_type != "application/pdf":
             raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "OCR is available only for PDF documents")
-        candidate_origins = {"pdf_text_layer_suspicious", "pdf_ocr_limit_reached",
-                             "pdf_ocr_unavailable", "pdf_ocr_failed"}
         pages = [self.fetch_page(uri, number) for number in page_numbers]
         if any(page is None for page in pages):
             raise GatewayError("RESOURCE_NOT_FOUND", "Document page was not found")
-        if any(page.text_origin not in candidate_origins for page in pages):
+        if any(page.text_origin not in OCR_CANDIDATE_ORIGINS for page in pages):
             raise GatewayError("CONFLICT", "Page is not pending OCR")
         if not _ocr_runtime_available():
             raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "PDF OCR support is unavailable")
@@ -1263,7 +732,7 @@ class SQLiteDocumentStore:
                         "SELECT text_origin FROM pages WHERE document_uri = ? AND page_number = ?",
                         (uri, number),
                     ).fetchone()
-                    if current_page is None or current_page["text_origin"] not in candidate_origins:
+                    if current_page is None or current_page["text_origin"] not in OCR_CANDIDATE_ORIGINS:
                         raise GatewayError("CONFLICT", "Page changed during OCR")
                 total = con.execute(
                     "SELECT COALESCE(SUM(length(CAST(text AS BLOB))), 0) AS bytes "
@@ -1299,6 +768,7 @@ class SQLiteDocumentStore:
                 aggregate = _document_origin(origins)
                 con.execute("UPDATE documents SET text_origin = ? WHERE uri = ?", (aggregate, uri))
                 _audit(con, "process_document_ocr", "document", uri)
+                _CHUNK_INDEX.refresh(con)
             return DocumentRecord(uri, document.asset_uri, document.title, document.media_type,
                                   document.page_count, aggregate)
         except sqlite3.Error:
@@ -1319,27 +789,8 @@ class SQLiteDocumentStore:
         if asset is None or asset.media_type != "application/pdf":
             raise GatewayError("STORAGE_UNAVAILABLE", "Local storage is unavailable")
         source = self._verified_asset_snapshot(asset)
-        try:
-            import pymupdf
-        except ImportError:
-            raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "PDF page rendering support is not installed") from None
-        try:
-            with pymupdf.open(stream=source, filetype="pdf") as pdf:
-                if pdf.needs_pass and not pdf.authenticate(""):
-                    raise GatewayError("UNSUPPORTED_MEDIA_TYPE", "PDF requires an unavailable password")
-                page = pdf[page_number - 1]
-                pixels = page.rect.width * page.rect.height * (PAGE_RENDER_DPI / 72) ** 2
-                if pixels > MAX_RENDER_PIXELS:
-                    raise GatewayError("PAYLOAD_TOO_LARGE", "PDF page render exceeds pixel limit")
-                pixmap = page.get_pixmap(dpi=PAGE_RENDER_DPI, alpha=False, colorspace=pymupdf.csRGB)
-                content = pixmap.tobytes("png")
-                if len(content) > MAX_RENDER_BYTES:
-                    raise GatewayError("PAYLOAD_TOO_LARGE", "PDF page image exceeds result limit")
-                return content, pixmap.width, pixmap.height, document.asset_uri
-        except GatewayError:
-            raise
-        except Exception:
-            raise GatewayError("INVALID_ARGUMENT", "PDF page could not be rendered") from None
+        content, width, height = render_pdf_page(source, page_number)
+        return content, width, height, document.asset_uri
 
     def fetch_document(self, uri: str) -> DocumentRecord | None:
         if type(uri) is not str or _DOC_URI.fullmatch(uri) is None:
@@ -1367,14 +818,10 @@ class SQLiteDocumentStore:
 
     def search(self, query: str, limit: int = 5, offset: int = 0, *,
                source_ids: list[str] | None = None, page_range: list[int] | None = None) -> SearchPage:
-        """Intersect canonical sources and inclusive physical pages before pagination.
-
-        Up to 64 source IDs, duplicates accepted and deduplicated. The existing
-        global candidate ceiling applies even when a narrower scope is requested.
-        """
+        """Intersect canonical sources and inclusive physical pages before pagination."""
         if type(query) is not str or not 1 <= len(query.strip()) <= 500 or "\x00" in query \
                 or type(limit) is not int or not 1 <= limit <= 20 \
-                or type(offset) is not int or not 0 <= offset <= 1000:
+                or type(offset) is not int or not 0 <= offset <= MAX_SEARCH_OFFSET:
             raise GatewayError("INVALID_ARGUMENT", "Invalid document search")
         if source_ids is not None and (type(source_ids) is not list or not 1 <= len(source_ids) <= 64
                 or any(type(uri) is not str or _DOC_URI.fullmatch(uri) is None for uri in source_ids)):
@@ -1383,20 +830,28 @@ class SQLiteDocumentStore:
                 or any(type(page) is not int or not 1 <= page <= MAX_PAGES for page in page_range)
                 or page_range[0] > page_range[1]):
             raise GatewayError("INVALID_ARGUMENT", "Invalid document page scope")
-        sources = set(source_ids) if source_ids is not None else None
         words = query.casefold().split()
-        with closing(self._connect()) as con:
-            rows = con.execute(
-                "SELECT c.uri, c.document_uri, c.page_number, c.section, c.text, "
-                "d.asset_uri, p.text_origin, d.media_type "
-                "FROM chunks c JOIN documents d ON d.uri = c.document_uri "
-                "JOIN pages p ON p.document_uri = c.document_uri AND p.page_number = c.page_number "
-                "ORDER BY c.document_uri, c.page_number, c.uri LIMIT 2049"
-            ).fetchall()
-            if len(rows) > 2048:
-                raise GatewayError("PAYLOAD_TOO_LARGE", "Document search has too many candidates")
-            matches = [ChunkRecord(*row) for row in rows
-                       if (sources is None or row["document_uri"] in sources)
-                       and (page_range is None or page_range[0] <= row["page_number"] <= page_range[1])
-                       and all(word in row["text"].casefold() for word in words)]
-            return SearchPage(tuple(matches[offset:offset + limit]), len(matches), offset + limit < len(matches))
+        filters = []
+        params = []
+        if source_ids:
+            sources = sorted(set(source_ids))
+            filters.append("c.document_uri IN (" + ",".join("?" for _ in sources) + ")")
+            params.extend(sources)
+        if page_range:
+            filters.append("c.page_number BETWEEN ? AND ?")
+            params.extend(page_range)
+        tables = ("FROM chunks c JOIN documents d ON d.uri = c.document_uri "
+                  "JOIN pages p ON p.document_uri = c.document_uri AND p.page_number = c.page_number ")
+        order = "ORDER BY c.document_uri, c.page_number, c.uri"
+        with closing(self._connect()) as con, search_snapshot(con, words):
+            # Scoped searches should not enumerate an unrelated global posting list.
+            if not filters and (candidates := _CHUNK_INDEX.candidates(con, words, params)):
+                filters.append("c.uri" + candidates)
+            filters.append("cv_matches(c.text)")
+            hits = (f"SELECT c.rowid, row_number() OVER ({order}) {tables}WHERE "
+                    + " AND ".join(filters))
+            fetch = ("SELECT c.uri, c.document_uri, c.page_number, c.section, c.text, "
+                     "d.asset_uri, p.text_origin, d.media_type "
+                     + tables + "WHERE c.rowid IN ({ids}) " + order)
+            rows, total = search_page(con, hits, params, limit, offset, fetch)
+            return SearchPage(tuple(ChunkRecord(*row) for row in rows), total, offset + limit < total)

@@ -16,8 +16,18 @@ def validate_gold(case):
         relevant == graded == set(case["expected_locators"]) == set(case["expected_support"])
     ):
         raise ValueError("Relevant IDs, independent support, locators and grades differ")
-    if case["should_have_result"] != bool(relevant) and case.get("measurement") != "contract":
+    if case["should_have_result"] != bool(relevant):
         raise ValueError("Positive/negative gold differs from relevant IDs")
+    if case.get("measurement") == "contract":
+        probes = case.get("probes", [])
+        if not probes or len({p["name"] for p in probes}) != len(probes) or case["expected_warm_samples"] < 1:
+            raise ValueError("Capacity contract requires named probes and warm repetitions")
+        for probe in [case, *probes]:
+            page = probe["expected_page"]
+            remaining = max(page["total"] - probe.get("offset", 0), 0)
+            if (len(page["hits"]) != min(probe.get("limit", 10), remaining)
+                    or page["has_more"] is not (remaining > len(page["hits"]))):
+                raise ValueError("Expected capacity page contradicts the total or requested range")
     for key in relevant:
         if set(case["expected_locators"][key]) != {"source_id", "page_number", "chapter_id"}:
             raise ValueError("All locator fields must be authored, including null N/A")
@@ -38,12 +48,38 @@ def _in_scope(hit, filters):
     return not filters.get("source_system") or loc.get("source_system") == filters["source_system"]
 
 
+def _matches_page(sample, expected):
+    raw = sample.get("native_result", {})
+    if (sample.get("status") != "ok" or type(raw.get("total")) is not int
+            or raw["total"] != expected["total"] or raw.get("has_more") is not expected["has_more"]
+            or not isinstance(raw.get("results"), list) or len(raw["results"]) != len(expected["hits"])):
+        return False
+    hits = [{"id": hit["id"], "source_id": hit["locator"]["source_id"],
+             "page_number": hit["locator"]["page_number"], "evidence": hit["evidence"]}
+            for hit in sample["ranking"]]
+    return hits == expected["hits"]
+
+
+def _capacity_pass(case, observation):
+    warm = observation.get("warm_samples", [])
+    if len(warm) != case["expected_warm_samples"]:
+        return False
+    for sample in [observation, *warm]:
+        if not _matches_page(sample, case["expected_page"]):
+            return False
+        for probe in case["probes"]:
+            if not _matches_page(sample.get("probes", {}).get(probe["name"], {}), probe["expected_page"]):
+                return False
+    return True
+
+
 def evaluate_case(case, observation):
     validate_gold(case)
     status = observation["status"]
     if status not in {"ok", "error", "unsupported"}:
         raise ValueError("Unknown observation status")
     contract = case.get("measurement") == "contract"
+    passed = contract and _capacity_pass(case, observation)
     eligible = status != "unsupported" and not contract
     relevant = set(case["relevant_ids"])
     ranking = observation.get("ranking", []) if status != "error" else []
@@ -52,8 +88,8 @@ def evaluate_case(case, observation):
     result = {"case_id": case["case_id"], "domain": case["domain"],
               "path": case.get("path", case["domain"]), "status": status,
               "quality_eligible": eligible, "positive": bool(relevant),
-              "contract": contract, "contract_pass": contract and observation.get("error") == case.get("expected_error"),
-              "capability_gap": "capacity-2049" if contract else observation.get("unsupported", []),
+              "contract": contract, "contract_pass": passed,
+              "capability_gap": "capacity-2049" if contract and not passed else observation.get("unsupported", []),
               "empty_prediction": status == "ok" and not ranking,
               "returned_nonempty": status == "ok" and bool(ranking),
               "observation": observation, "relevant_count": len(relevant)}

@@ -11,90 +11,11 @@ import hashlib
 import json
 import math
 import re
-from typing import Protocol
 
-from ..contracts import ERROR_CODES, GatewayError
-
-
-class GatewayPort(Protocol):
-    async def call(self, name: str, arguments: dict) -> dict: ...
-
-
-_ALLOWED = frozenset({
-    'get_wrong_answer_bundle', 'save_wrong_answer_analysis', 'fetch_history_item',
-    'fetch_canonical_message', 'search_memory', 'propose_memory_candidate',
-    'fetch_memory_candidate', 'retrieve_evidence', 'ingest_history_sources',
-    'fetch_history_source', 'verify_history_source', 'fetch_document_page', 'fetch_asset',
-})
-
-# The formal MCP transport adds a named envelope only for this operation.
-# Other single-field SDK records (item/page/analysis/candidate) must stay intact.
-_MCP_UNWRAP = {'get_wrong_answer_bundle': 'bundle'}
-_MCP_RESULT_SHAPES = {
-    'get_wrong_answer_bundle': {'source':dict, 'analyses':list, 'total':int, 'has_more':bool},
-    'save_wrong_answer_analysis': {'analysis':dict},
-    'fetch_history_item': {'item':dict},
-    'fetch_canonical_message': {'message':dict, 'content_base64':str, 'content_bytes':int,
-                                'content_sha256':str, 'offset':int, 'has_more':bool},
-    'search_memory': {'memories':list, 'total':int},
-    'propose_memory_candidate': {'candidate':dict, 'reused':bool},
-    'fetch_memory_candidate': {'candidate':dict, 'competing_memories':list},
-    'retrieve_evidence': {'status':str, 'evidence':list, 'domains':dict},
-    'ingest_history_sources': {'results':list, 'errors':int, 'has_more':bool,
-                               'manifest_sha256':str, 'canonical_messages_created':int},
-    'fetch_history_source': {'source':dict, 'offset':int, 'content_base64':str, 'has_more':bool},
-    'verify_history_source': {'verified':bool, 'sha256':str, 'byte_count':int},
-    'fetch_document_page': {'page':dict},
-    'fetch_asset': {'asset_uri':str, 'media_type':str, 'size':int, 'offset':int,
-                    'content_base64':str, 'has_more':bool},
-}
-
-
-def _allowed(name):
-    if name not in _ALLOWED:
-        raise GatewayError('PERMISSION_DENIED', 'Operation is not allowed')
-
-
-class InProcessGatewayPort:
-    """Explicit SDK port for isolated synthetic acceptance, not Host evidence."""
-    def __init__(self, gateway):
-        self.gateway = gateway
-
-    async def call(self, name: str, arguments: dict) -> dict:
-        _allowed(name)
-        return deepcopy(getattr(self.gateway, name)(**deepcopy(arguments)))
-
-
-class MCPGatewayPort:
-    """Uses only the supplied, already connected Host session."""
-    def __init__(self, session):
-        self.session = session
-
-    async def call(self, name: str, arguments: dict) -> dict:
-        _allowed(name)
-        response = await self.session.call_tool(name, deepcopy(arguments))
-        payload = getattr(response, 'structuredContent', None)
-        if type(payload) is not dict or type(payload.get('ok')) is not bool:
-            raise GatewayError('BACKEND_BAD_OUTPUT', 'Invalid Gateway response')
-        if payload['ok'] is False:
-            error = payload.get('error', {})
-            code = error.get('code') if type(error) is dict else None
-            raise GatewayError(code if type(code) is str and code in ERROR_CODES else 'INTERNAL_ERROR', 'Gateway operation failed')
-        if getattr(response, 'isError', False):
-            raise GatewayError('BACKEND_BAD_OUTPUT', 'Invalid Gateway response')
-        if 'error' in payload:
-            raise GatewayError('BACKEND_BAD_OUTPUT', 'Invalid Gateway response')
-        envelope = _MCP_UNWRAP.get(name)
-        if envelope is not None:
-            if set(payload) != {'ok', envelope}:
-                raise GatewayError('BACKEND_BAD_OUTPUT', 'Invalid Gateway response')
-            value = payload[envelope]
-        else:
-            value = {k: v for k, v in payload.items() if k != 'ok'}
-        if type(value) is not dict or any(type(value.get(key)) is not kind
-                for key, kind in _MCP_RESULT_SHAPES[name].items()):
-            raise GatewayError('BACKEND_BAD_OUTPUT', 'Invalid Gateway response')
-        return deepcopy(value)
+from ..contracts import GatewayError
+# Keep the existing SDK import path for callers and contract checks.
+from .ports import GatewayPort, InProcessGatewayPort, MCPGatewayPort, _ALLOWED, _MCP_RESULT_SHAPES
+from .study_review import review_study, _review_study_bundle
 
 
 def _invalid():
@@ -418,6 +339,21 @@ class HistoryIngestHandler(_Handler):
 
 class ThreeDomainRetrievalHandler(_Handler):
     allow_empty_evidence = True
+
+    async def review_study(self, task, reviewer):
+        """Opt in to quote review without changing the legacy selection receipt."""
+        self._grants(task)
+        queries = task.inputs.get("queries")
+        if type(queries) is not dict or "study" not in queries:
+            raise GatewayError("INVALID_ARGUMENT", "Study query required")
+        query, limit = queries["study"], task.inputs.get("limit", 3)
+        question = task.inputs.get("question", query)
+        if type(question) is not str or not question.strip() or len(question) > 500 or "\0" in question:
+            raise GatewayError("INVALID_ARGUMENT", "Invalid Study question")
+        bundle = await self.prepare(task)
+        review = await _review_study_bundle(self.port, question, query, reviewer, limit, bundle)
+        return {**bundle, "study_review": review}
+
     async def prepare(self, task):
         self._grants(task)
         return await self.port.call('retrieve_evidence', {'queries': task.inputs['queries'], 'limit': task.inputs.get('limit', 3)})
@@ -437,8 +373,7 @@ class ThreeDomainRetrievalHandler(_Handler):
             _invalid()
         _evidence(result, available)
 
-    async def commit(self, task, result, key):
-        prepared = await self.prepare(task)
+    def _receipt(self, task, result, prepared):
         self.validate(task, result, prepared)
         receipt = {**prepared, 'persisted': False, 'selected_refs': deepcopy(result.output['selected_refs']),
                    'partial': prepared['status'] in {'PARTIAL', 'UNAVAILABLE'}}
@@ -446,8 +381,13 @@ class ThreeDomainRetrievalHandler(_Handler):
             receipt['notes'] = deepcopy(result.output['notes'])
         return receipt
 
+    async def commit(self, task, result, key):
+        return self._receipt(task, result, await self.prepare(task))
+
     async def verify(self, task, result, receipt):
         fresh = await self.prepare(task)
-        return (receipt.get('persisted') is False and receipt.get('selected_refs') == result.output['selected_refs']
-                and receipt.get('notes', []) == result.output.get('notes', [])
-                and all(receipt.get(key) == value for key, value in fresh.items()))
+        try:
+            expected = self._receipt(task, result, fresh)
+        except ValueError:
+            return False  # The selected references are no longer available.
+        return _digest(receipt) == _digest(expected)

@@ -1,5 +1,5 @@
 """Full snapshots and isolated restore, exclusively executed by the Gateway."""
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import replace
 import hashlib
 import os

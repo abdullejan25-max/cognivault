@@ -5,7 +5,7 @@ explicit, reported caller review with a note and currently accessible sources.
 """
 from datetime import datetime, timezone
 from .contracts import GatewayError
-from .adapters.memory import _references, SQLiteMemoryStore, validate_target_guard
+from .memory_contracts import validate_assessment, validate_references, validate_target_guard
 from .provenance import ReportedIdentity
 
 
@@ -66,8 +66,8 @@ def execute(gateway, operation, arguments):
     if write:
         status = args.get("epistemic_status", "unverified")
         note = args.get("verification_note")
-        SQLiteMemoryStore._assessment(status, note)
-        refs = _references(args["source_refs"])
+        validate_assessment(status, note)
+        refs = validate_references(args["source_refs"])
         if status == "verified":
             resolution = resolve_sources(gateway, refs)
             if not all(r["status"] == "resolved" for r in resolution):

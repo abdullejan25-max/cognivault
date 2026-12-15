@@ -1,6 +1,7 @@
 import base64
 import json
 from io import BytesIO
+import sys
 
 import pytest
 
@@ -106,6 +107,19 @@ def test_parser_rejects_duplicate_json_keys_at_any_object_depth(line: bytes) -> 
     assert error.value.code == "duplicate_json_key"
     assert "response_item" not in str(error.value)
     assert "assistant" not in str(error.value)
+
+
+def test_parser_reports_excessive_integer_as_malformed_without_exposing_input():
+    limit = sys.get_int_max_str_digits()
+    if not 0 < limit < 100_000:
+        pytest.skip("Needs the interpreter's integer conversion limit")
+    with pytest.raises(CodexOccurrenceParseError) as error:
+        parse_codex_occurrence_line(
+            b'{"private":' + b"1" * (limit + 1) + b"}",
+            snapshot_sha256=_SNAPSHOT, source_member_ref="synthetic.jsonl", record_ordinal=0,
+        )
+    assert error.value.code == "malformed_json"
+    assert "private" not in str(error.value)
 
 
 def test_span_adapter_preserves_physical_ordinal_byte_span_and_source_order_separately() -> None:

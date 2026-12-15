@@ -15,7 +15,7 @@ from .gateway import Gateway
 from .adapters.memory import SQLiteMemoryStore
 
 
-def load_gateway_from_config(config_file: Path) -> Gateway:
+def load_gateway_from_config(config_file: Path, *, read_only: bool = False) -> Gateway:
     """Read local configuration without creating any runtime state or running QMD."""
     with Path(config_file).open("rb") as stream:
         raw = tomllib.load(stream)
@@ -29,7 +29,12 @@ def load_gateway_from_config(config_file: Path) -> Gateway:
     if (type(version) is not str or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) is None
             or type(study) is not dict or history not in {"not_configured", "sqlite"}):
         raise ValueError("Invalid local configuration")
-    if study == {"backend": "not_configured"}:
+    if study.get("backend") == "semantic":
+        if (set(study) != {"backend", "root", "model_dir", "sources"}
+                or type(study["root"]) is not str or type(study["model_dir"]) is not str):
+            raise ValueError("Invalid semantic Study configuration")
+        root, collection, qmd_version = study["root"], "studyvault", "2.8.3"
+    elif study == {"backend": "not_configured"}:
         root, collection, qmd_version = None, "studyvault", "2.8.3"
     else:
         root = study.get("root")
@@ -111,6 +116,12 @@ def load_gateway_from_config(config_file: Path) -> Gateway:
             or not set(configured_capabilities) <= {"read", "write", "ingest", "projection", "admin"}:
         raise ValueError("Invalid local configuration")
 
+    # A shared user registration may only narrow a project's existing grant.
+    if read_only:
+        if "read" not in configured_capabilities:
+            raise ValueError("This profile does not grant read access")
+        configured_capabilities = ["read"]
+
     config = AppConfig(version, Path(root) if root else None, collection, qmd_version, history_database,
                        Path(asset_root) if asset_root else None,
                        Path(asset_database) if asset_database else None,
@@ -136,7 +147,11 @@ def load_gateway_from_config(config_file: Path) -> Gateway:
                        recovery_sidecar_exclusions=tuple(exclusions),gateway_config_file=Path(config_file).resolve(),
                        recovery_include_study=include_study)
     runtime_raw = study.get("qmd_runtime")
-    if root is None:
+    if study.get("backend") == "semantic":
+        from .adapters.study_semantic import SemanticStudyBackend
+        study_backend = SemanticStudyBackend(Path(root), Path(study["model_dir"]), study["sources"])
+        qmd_discoverable = lambda: False
+    elif root is None:
         study_backend = None
         qmd_discoverable = lambda: False
     elif runtime_raw is None:

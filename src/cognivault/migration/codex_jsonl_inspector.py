@@ -7,10 +7,11 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
-import json
 from pathlib import Path, PurePosixPath
 import re
 
+from ._codex_jsonl import RECORD_TYPES, decode_line
+from .codex_jsonl_spans import MAX_RAW_LINE_BYTES as _MAX_LINE_BYTES, drain_oversized_line
 from .codex_snapshot import (
     CodexSnapshotError,
     PrivateCodexJSONLSnapshotStore,
@@ -19,7 +20,6 @@ from .codex_snapshot import (
 )
 
 
-_MAX_LINE_BYTES = 16 * 1024 * 1024
 _MAX_RECORDS = 1_000_000
 _MAX_ID_CHARS = 256
 _MAX_TRACKED_MESSAGE_IDS = 250_000
@@ -27,7 +27,6 @@ _MAX_INLINE_IMAGE_DECODED_BYTES = 512 * 1024 * 1024
 _MAX_UNIQUE_INLINE_IMAGE_BYTES = 256 * 1024 * 1024
 _MAX_UNIQUE_INLINE_IMAGES = 100_000
 _HEX_256 = re.compile(r"[0-9a-f]{64}\Z")
-_RECORD_TYPES = frozenset({"session_meta", "event_msg", "response_item", "turn_context", "compacted"})
 _RESPONSE_TYPES = frozenset({
     "message", "function_call", "function_call_output", "reasoning", "custom_tool_call",
     "web_search_call",
@@ -98,19 +97,6 @@ class CodexJSONLInspectionError(RuntimeError):
         super().__init__(f"Codex JSONL inspection failed ({code})")
 
 
-class _DuplicateJSONKey(ValueError):
-    pass
-
-
-def _reject_duplicate_json_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise _DuplicateJSONKey
-        result[key] = value
-    return result
-
-
 def _category(value: object, allowed: frozenset[str]) -> str:
     return value if type(value) is str and value in allowed else "other"
 
@@ -125,22 +111,6 @@ def _timestamp_state(value: object) -> tuple[bool, bool]:
     if parsed.tzinfo is None:
         return True, False
     return True, parsed.utcoffset().total_seconds() == 0
-
-
-def _drain_line(stream) -> None:
-    while True:
-        tail = stream.readline(_MAX_LINE_BYTES + 1)
-        if not tail or tail.endswith(b"\n"):
-            return
-
-
-def _read_json_line(raw: bytes) -> tuple[object | None, bool, bool]:
-    try:
-        return json.loads(raw, object_pairs_hook=_reject_duplicate_json_keys), True, False
-    except _DuplicateJSONKey:
-        return None, False, True
-    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError):
-        return None, False, False
 
 
 def inspect_codex_snapshot(
@@ -196,12 +166,14 @@ def inspect_codex_snapshot(
                         oversized += 1
                         previous_record_ordinal = None
                         if not raw.endswith(b"\n"):
-                            _drain_line(stream)
+                            drain_oversized_line(stream, _MAX_LINE_BYTES)
                         continue
-                    record, valid, duplicate_json_keys = _read_json_line(raw)
-                    duplicate_json_key_lines += int(duplicate_json_keys)
-                    if not valid:
-                        malformed += int(not duplicate_json_keys)
+                    record, error = decode_line(raw)
+                    if error:
+                        if error == "duplicate_json_key":
+                            duplicate_json_key_lines += 1
+                        else:
+                            malformed += 1
                         previous_record_ordinal = None
                         continue
                     valid_json += 1
@@ -220,7 +192,7 @@ def inspect_codex_snapshot(
                     else:
                         previous_record_ordinal = None
 
-                    envelope = _category(record.get("type"), _RECORD_TYPES)
+                    envelope = _category(record.get("type"), RECORD_TYPES)
                     record_types[envelope] += 1
                     for key in record.keys() & _FIELD_KEYS:
                         field_presence[("record", envelope, key)] += 1

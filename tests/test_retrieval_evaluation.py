@@ -79,16 +79,72 @@ def test_false_empty_and_never_empty_and_error_have_honest_negative_metrics():
     assert never["false_positive_return_rate"]["value"] == 1
 
 
+def capacity_case():
+    return dict(gold(), measurement="contract", should_have_result=False,
+                expected_locators={}, relevance_grades={}, relevant_ids=[], expected_support={}, filters={},
+                expected_page={"total": 0, "has_more": False, "hits": []}, expected_warm_samples=1,
+                probes=[{"name": "next", "query": "Equal", "limit": 1, "offset": 1,
+                         "expected_page": {"total": 2, "has_more": False,
+                                           "hits": [{"id": "a65", "source_id": "a",
+                                                     "page_number": 65, "evidence": "Equal parts"}]}}])
+
+
+def capacity_observation():
+    sample = obs(native_result={"total": 0, "has_more": False, "results": []},
+                 probes={"next": obs([hit("a65")], native_result={
+                     "total": 2, "has_more": False, "results": [{"page_number": 65, "snippet": "Equal parts"}]})})
+    return {**sample, "warm_samples": [copy.deepcopy(sample)]}
+
+
 def test_unsupported_and_contract_have_explicit_coverage():
     m = metrics()
     unsupported = m.evaluate_case(gold(), obs([hit("a65")], status="unsupported", unsupported=["page_range"]))
-    contract = dict(gold(), measurement="contract", expected_error="PAYLOAD_TOO_LARGE")
+    contract = capacity_case()
     probe = m.evaluate_case(contract, obs([], status="error", error="PAYLOAD_TOO_LARGE"))
     s = m.summarize([unsupported, probe])
     assert s["coverage"] == {"all": 2, "quality_supported": 0, "unsupported": 1,
-                              "errors": 1, "contract": 1, "contract_pass": 1}
+                              "errors": 1, "contract": 1, "contract_pass": 0}
     assert unsupported["filter_case"] is None and not unsupported["quality_eligible"]
     assert probe["capability_gap"] == "capacity-2049"
+    passed = m.evaluate_case(contract, capacity_observation())
+    assert passed["contract_pass"] and not passed["capability_gap"]
+    assert not passed["quality_eligible"]
+
+
+@pytest.mark.parametrize("failure", [
+    "wrong_total", "more", "wrong_id", "wrong_page", "wrong_source", "wrong_text", "duplicate",
+    "missing_probe", "missing_warm", "failed_warm", "nonempty_control", "unsupported",
+])
+def test_capacity_requires_exact_results_on_each_cold_and_warm_request(failure):
+    observed = capacity_observation()
+    warm = observed["warm_samples"][0]
+    probe = warm["probes"]["next"]
+    row = probe["ranking"][0]
+    if failure == "wrong_total":
+        probe["native_result"]["total"] = 1
+    elif failure == "more":
+        probe["native_result"]["has_more"] = True
+    elif failure == "wrong_id":
+        row["id"] = "b65"
+    elif failure == "wrong_page":
+        row["locator"]["page_number"] = 66
+    elif failure == "wrong_source":
+        row["locator"]["source_id"] = "b"
+    elif failure == "wrong_text":
+        row["evidence"] = "fake"
+    elif failure == "duplicate":
+        probe["ranking"].append(row)
+    elif failure == "missing_probe":
+        observed.pop("probes")
+    elif failure == "missing_warm":
+        observed["warm_samples"] = []
+    elif failure == "failed_warm":
+        probe.update(status="error", error="PAYLOAD_TOO_LARGE")
+    elif failure == "nonempty_control":
+        observed["ranking"].append(hit("a65"))
+    elif failure == "unsupported":
+        observed["status"] = "unsupported"
+    assert not metrics().evaluate_case(capacity_case(), observed)["contract_pass"]
 
 
 def test_gold_validation_rejects_misaligned_keys_and_grades():

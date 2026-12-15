@@ -11,8 +11,8 @@ def retrieve(gateway, queries, limit=3):
         if type(query) is not str or not 1 <= len(query.strip()) <= 200 or len(query) > 200 or any(ord(c) < 32 for c in query):
             raise GatewayError("INVALID_ARGUMENT", "Invalid evidence query")
     evidence, domains = [], {}
-    def add(domain, citation, text, scope, **metadata):
-        evidence.append(dict(domain=domain, citation=citation, excerpt=text[:1000], truncated=len(text)>1000, temporal_scope=scope, **metadata))
+    def add(domain, citation, text, scope, *, truncated=False, **metadata):
+        evidence.append(dict(domain=domain, citation=citation, excerpt=text[:1000], truncated=truncated or len(text)>1000, temporal_scope=scope, **metadata))
     for domain, query in queries.items():
         errors, partial_backends, completed, before = [], [], 0, len(evidence)
         def attempt(backend, function):
@@ -45,10 +45,14 @@ def retrieve(gateway, queries, limit=3):
                         add(domain, r["message_id"], r["snippet"], "historical", occurred_at=r["occurred_at"], role=r["role"], source_refs=r["source_refs"], content_sha256=r["content_sha256"])
         else:
             if gateway.study_backend is not None:
-                result = attempt("qmd", lambda: focused(query, lambda q: gateway.search_study(q, limit=limit), "results"))
+                label = "local-bge" if getattr(gateway.study_backend, "name", None) == "local-bge" else "qmd"
+                result = attempt(label, lambda: gateway.search_study(query, limit=limit))
                 if result:
                     for r in result["results"]:
-                        add(domain, r["source_id"], r["snippet"], "source_material", title=r["title"], retrieval_backend=r["retrieval_backend"])
+                        review = {k: r[k] for k in ("citation_key", "support_status") if k in r}
+                        add(domain, r["source_id"], r["snippet"], "source_material",
+                            title=r["title"], retrieval_backend=r["retrieval_backend"],
+                            truncated=r["truncated"], **review)
             result = attempt("documents", lambda: focused(query, lambda q: gateway.search_documents(q, limit=limit), "results"))
             if result:
                 for r in result["results"]:

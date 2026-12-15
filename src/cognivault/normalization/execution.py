@@ -7,7 +7,7 @@ from pathlib import Path
 from uuid import uuid4
 from .adapters import normalize_source
 from .contracts import encoded, result
-from ..adapters.canonical_history import CanonicalHistoryStore, bounds
+from ..adapters.canonical_history import bounds
 from ..adapters.documents import _path_has_reparse_point
 from ..contracts import GatewayError
 from ..migration.gateway_sources import private_inbox, resolve_manifest

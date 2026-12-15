@@ -410,6 +410,56 @@ def test_asset_source_and_safe_bounded_search(tmp_path: Path) -> None:
     assert error.value.code == "INVALID_ARGUMENT"
 
 
+def test_large_search_matches_latest_analysis_only_and_paginates_ties(tmp_path: Path) -> None:
+    gateway, doc_uri, _, study_ref = gateway_with_sources(tmp_path)
+    source = gateway.register_wrong_answer_source(doc_uri, "二次函数 Straße", "A%", 1)["source"]
+    args = (source["source_id"], analysis(), [doc_uri], [study_ref])
+    gateway.save_wrong_answer_analysis(*args, "first")
+    gateway.update_wrong_answer_analysis(
+        source["source_id"], {**analysis(), "review_advice": "新版题解"},
+        [doc_uri], [study_ref], "second", 1,
+    )
+    # Simulate an older writer adding synthetic rows without maintaining a search index.
+    with sqlite3.connect(gateway.document_store.database_path) as con:
+        con.executemany("INSERT INTO wrong_sources VALUES (?, ?, 1, ?, ?, ?, ?)", (
+            (f"wrong-answer://sha256/{i:064x}", doc_uri, "函数式", "B_", "source_text",
+             "2025-01-01T00:00:00Z") for i in range(2048)))
+    page = gateway.search_wrong_answers("函数", limit=2, offset=1000)
+    assert page["total"] == 2049 and page["has_more"]
+    assert [s["source_id"] for s in page["results"]] == [
+        f"wrong-answer://sha256/{999:064x}", f"wrong-answer://sha256/{1000:064x}"]
+    last = gateway.search_wrong_answers("函数", limit=2, offset=2048)
+    assert last["total"] == 2049 and not last["has_more"]
+    assert [s["source_id"] for s in last["results"]] == [f"wrong-answer://sha256/{2047:064x}"]
+    matched = gateway.search_wrong_answers("STRASSE a% 版题解")
+    assert [s["source_id"] for s in matched["results"]] == [source["source_id"]]
+    assert gateway.search_wrong_answers("Practice")["total"] == 0
+    assert gateway.search_wrong_answers("a_")["total"] == 0
+    assert gateway.search_wrong_answers("版题解", offset=10) == {
+        "total": 1, "has_more": False, "results": []}
+
+
+def test_search_uses_bounded_queries_for_many_sources(tmp_path: Path, monkeypatch) -> None:
+    gateway, doc_uri, _, _ = gateway_with_sources(tmp_path)
+    gateway.register_wrong_answer_source(doc_uri, "A", "B", 1)
+    with sqlite3.connect(gateway.document_store.database_path) as con:
+        con.executemany("INSERT INTO wrong_sources VALUES (?, ?, 1, ?, ?, ?, ?)", (
+            (f"wrong-answer://sha256/{i:064x}", doc_uri, "求函数", "B", "source_text",
+             "2025-01-01T00:00:00Z") for i in range(100)))
+    statements = []
+    connect = gateway.document_store._connect
+
+    def traced_connect(*, write=False):
+        assert not write
+        con = connect()
+        con.set_trace_callback(statements.append)
+        return con
+
+    monkeypatch.setattr(gateway.document_store, "_connect", traced_connect)
+    assert gateway.search_wrong_answers("函", limit=1)["total"] == 100
+    assert len(statements) < 10
+
+
 def test_empty_wrong_answer_store_searches_as_empty_and_fetch_fails_safely(tmp_path: Path) -> None:
     gateway, _, _, _ = gateway_with_sources(tmp_path)
     assert gateway.search_wrong_answers("not present") == {

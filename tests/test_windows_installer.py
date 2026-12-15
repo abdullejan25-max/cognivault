@@ -39,9 +39,11 @@ class Program {
       System.Threading.Thread.Sleep(Int32.Parse(Environment.GetEnvironmentVariable("FAKE_UV_VERSION_DELAY_MS") ?? "0"));
       Console.WriteLine("uv fixture"); return 0;
     }
-    if (args.Length != 7 || args[0] != "sync" || args[1] != "--locked" ||
+    if (args.Length != 11 || args[0] != "sync" || args[1] != "--locked" ||
         args[2] != "--no-editable" || args[3] != "--python" || args[4] != "3.11" ||
-        args[5] != "--project" || !File.Exists(Path.Combine(args[6], "uv.lock"))) return 89;
+        args[5] != "--project" || !File.Exists(Path.Combine(args[6], "uv.lock")) ||
+        args[7] != "--reinstall-package" || args[8] != "cognivault" ||
+        args[9] != "--link-mode" || args[10] != "copy") return 89;
     if (Environment.GetEnvironmentVariable("FAKE_UV_POLICY_CHECK") == "1") {
       string shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
         "WindowsPowerShell/v1.0/powershell.exe");
@@ -107,7 +109,7 @@ def test_windows_entrypoints_install_from_other_cwd_with_unicode_and_spaces(tmp_
     server = tomllib.loads((root / ".codex/config.toml").read_text(encoding="utf-8"))["mcp_servers"]["cognivault"]
     assert Path(server["command"]) == fake_uv
     trace = (tmp_path / "uv-trace.txt").read_text(encoding="utf-8").splitlines()
-    assert trace == ["--version", f"sync|--locked|--no-editable|--python|3.11|--project|{root}"]
+    assert trace == ["--version", f"sync|--locked|--no-editable|--python|3.11|--project|{root}|--reinstall-package|cognivault|--link-mode|copy"]
 
 
 def test_failed_dependency_install_does_not_generate_configs(tmp_path, fake_uv):

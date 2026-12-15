@@ -1,6 +1,6 @@
 [project]
 name = "cognivault"
-version = "0.9.1"
+version = "0.10.0"
 description = "A local-first learning and memory layer for AI agents."
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -13,6 +13,11 @@ study-migrate = "cognivault.migration.cli:main"
 [project.optional-dependencies]
 dev = ["pytest>=8,<10"]
 pdf-ocr = ["PyMuPDF>=1.24,<2"]
+semantic = [
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.20,<2",
+    "tokenizers>=0.21,<1",
+]
 
 [build-system]
 requires = ["hatchling>=1.27,<2"]

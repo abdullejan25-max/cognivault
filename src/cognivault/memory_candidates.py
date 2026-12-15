@@ -10,21 +10,22 @@ from contextlib import closing
 import json
 import re
 import sqlite3
-import unicodedata
 from uuid import uuid4
 
-from .adapters.memory import _text, _digest
+from .adapters.memory_sql import ensure_candidate_schema as schema
 from .contracts import GatewayError
+from .memory_contracts import (
+    CANDIDATE_CLASSES as CLASSES, CANDIDATE_ID as CID, candidate_digest,
+    normalized, validate_references, validate_text,
+)
+from .memory_service import decorate, resolve_sources
 from .provenance import utc_now
-
-CLASSES = {"fact_update", "preference_change", "historical_statement", "inference"}
-CID = re.compile(r"candidate:[0-9a-f]{32}\Z")
 
 
 def find(g, query, limit=5):
     """Bounded lexical triage; the Agent must interpret and quote originals."""
     store_for(g,"read")
-    query = _text(query,200)
+    query = validate_text(query,200)
     if type(limit) is not int or not 1 <= limit <= 5: raise invalid()
     from .evidence import retrieve
     bundle = retrieve(g,{"history":query},limit)
@@ -56,26 +57,6 @@ def store_for(g, capability):
     return g.memory_store
 
 
-def schema(con):
-    con.executescript("""
-        CREATE TABLE IF NOT EXISTS memory_candidates(
-            candidate_id TEXT PRIMARY KEY, digest TEXT UNIQUE NOT NULL,
-            payload TEXT NOT NULL, proposed_at TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS memory_candidate_reviews(
-            candidate_id TEXT PRIMARY KEY REFERENCES memory_candidates(candidate_id),
-            decision TEXT NOT NULL, note TEXT NOT NULL, resolution TEXT NOT NULL,
-            reviewed_at TEXT NOT NULL);
-        CREATE TRIGGER IF NOT EXISTS candidates_no_update BEFORE UPDATE ON memory_candidates
-            BEGIN SELECT RAISE(ABORT,'immutable candidate'); END;
-        CREATE TRIGGER IF NOT EXISTS candidates_no_delete BEFORE DELETE ON memory_candidates
-            BEGIN SELECT RAISE(ABORT,'immutable candidate'); END;
-        CREATE TRIGGER IF NOT EXISTS candidate_reviews_no_update BEFORE UPDATE ON memory_candidate_reviews
-            BEGIN SELECT RAISE(ABORT,'immutable review'); END;
-        CREATE TRIGGER IF NOT EXISTS candidate_reviews_no_delete BEFORE DELETE ON memory_candidate_reviews
-            BEGIN SELECT RAISE(ABORT,'immutable review'); END;
-    """)
-
-
 def original(g, ref):
     if type(ref) is not str:
         raise invalid()
@@ -95,7 +76,6 @@ def original(g, ref):
 
 def source_metadata(g, refs):
     """Fingerprint original metadata without storing another copy of the text."""
-    from .memory_service import resolve_sources
     result = resolve_sources(g,refs)
     for r in result:
         if r["source_ref"].startswith(("history:","message:")) and r["status"] == "resolved":
@@ -109,10 +89,6 @@ def validate_semantic_sources(g,c):
         if "source_metadata" in relation:
             if source_metadata(g,relation["snapshot"]["source_refs"]) != relation["source_metadata"]:
                 raise GatewayError("CONFLICT", "Competing original source metadata changed; propose again")
-
-
-def normalized(value):
-    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
 def dated_source(value):
@@ -143,15 +119,13 @@ def read(con, cid):
 
 def propose(g, source_ref, quote, subject, predicate, value, classification, confidence, basis, semantic_links=None, claim_mode="explicit", evidence_refs=None):
     s = store_for(g, "write")
-    quote, subject, predicate, value, basis = (_text(quote, 2000), _text(subject, 200),
-                                             _text(predicate, 120), _text(value, 4000), _text(basis, 1000))
+    quote, subject, predicate, value, basis = (validate_text(quote, 2000), validate_text(subject, 200),
+                                             validate_text(predicate, 120), validate_text(value, 4000), validate_text(basis, 1000))
     if type(classification) is not str or classification not in CLASSES or type(confidence) not in {int, float} or not 0 <= confidence <= 1:
         raise invalid()
     if type(claim_mode) is not str or claim_mode not in {"explicit", "consideration", "decided"}: raise invalid()
     if evidence_refs is not None:
-        from .adapters.memory import _references
-        from .memory_service import resolve_sources
-        evidence_refs = _references(evidence_refs)
+        evidence_refs = validate_references(evidence_refs)
         if len(evidence_refs) > 5 or not all(r["status"] == "resolved" for r in resolve_sources(g, evidence_refs)):
             raise GatewayError("INVALID_ARGUMENT", "Candidate supporting evidence is unavailable or too large")
     source = original(g, source_ref)
@@ -174,7 +148,7 @@ def propose(g, source_ref, quote, subject, predicate, value, classification, con
                 raise invalid()
             if type(link["relation"]) is not str or link["relation"] not in {"same_as", "contradicts", "supersedes"} or type(link["expected_version"]) is not int or link["expected_version"] < 1:
                 raise invalid()
-            reason = _text(link["reason"],1000)
+            reason = validate_text(link["reason"],1000)
             target = g.fetch_memory(link["memory_id"])["memory"]
             if target["memory_id"] in seen:
                 raise GatewayError("CONFLICT", "Semantic target is repeated")
@@ -194,11 +168,12 @@ def propose(g, source_ref, quote, subject, predicate, value, classification, con
     if semantic_links is not None: payload["semantic_links"] = semantic_links
     if claim_mode != "explicit": payload["claim_mode"] = claim_mode
     if evidence_refs is not None: payload["evidence_refs"] = evidence_refs
-    # Relations can change; the same proposed interpretation still keeps its initial snapshot.
-    digest = _digest({k:v for k,v in payload.items() if k not in {"relations", "relation_scan_truncated"}})
+    digest = candidate_digest(payload)
     try:
         with closing(s._connect(write=True)) as con:
-            s._schema(con); schema(con); con.commit()
+            s._schema(con)
+            schema(con)
+            con.commit()
             with con:
                 con.execute("BEGIN IMMEDIATE")
                 prior = con.execute("SELECT candidate_id FROM memory_candidates WHERE digest=?", (digest,)).fetchone()
@@ -238,7 +213,6 @@ def fetching(g, candidate_id):
             con.execute("BEGIN")
             c = read(con,candidate_id)
             pinned = [(r,s._record(con,r["memory_id"])) for r in c["relations"]]
-        from .memory_service import decorate
         targets = []
         for r,record in pinned:
             if record is None:
@@ -254,7 +228,7 @@ def fetching(g, candidate_id):
 
 def review(g, candidate_id, decision, note, resolution="none"):
     s = store_for(g, "admin")  # A configured reviewer capability, never a reported Agent name.
-    note = _text(note,1000)
+    note = validate_text(note,1000)
     if type(decision) is not str or type(resolution) is not str or decision not in {"approve", "reject"} or resolution not in {"none", "confirmed_update"}:
         raise invalid()
     try:

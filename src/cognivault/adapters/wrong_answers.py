@@ -11,6 +11,7 @@ from ..contracts import GatewayError
 from ..provenance import (ReportedIdentity, ensure_provenance_schema, get_provenance,
                           insert_provenance)
 from .documents import MAX_PAGES, SQLiteDocumentStore, _audit
+from ._substring_search import MAX_SEARCH_OFFSET, SubstringIndex, search_page, search_snapshot
 
 
 SOURCE_ID = re.compile(r"wrong-answer://sha256/[0-9a-f]{64}\Z")
@@ -21,6 +22,12 @@ ANALYSIS_FIELDS = frozenset({"error_type", "knowledge_points", "reasoning",
 _PROJECTION_MAX_RECORDS = 10_000
 _PROJECTION_MAX_BYTES = 32 * 1024 * 1024
 _PROJECTION_PAGE_SIZE = 20
+# The existing UNIQUE(source_id, version) index serves the reverse seek.
+_SOURCE_INDEX = SubstringIndex("wrong_search", "wrong_sources", "source_id", """
+    s.question_text || ' ' || s.student_answer || ' ' ||
+    coalesce((SELECT body FROM wrong_analyses WHERE source_id = s.source_id
+              ORDER BY version DESC LIMIT 1), '')
+""", related="wrong_analyses")
 
 # Debug guard only: the existing column contracts, not a migration or repair plan.
 # Names/defaults read from an unexpected schema are never returned to clients.
@@ -146,6 +153,8 @@ class SQLiteWrongAnswerStore:
                 source_id TEXT PRIMARY KEY, source_uri TEXT NOT NULL, page_number INTEGER,
                 question_text TEXT NOT NULL, student_answer TEXT NOT NULL,
                 text_origin TEXT NOT NULL, created_at TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS wrong_source_order
+                ON wrong_sources(created_at DESC, source_id);
             CREATE TABLE IF NOT EXISTS wrong_analyses(
                 analysis_id TEXT PRIMARY KEY, source_id TEXT NOT NULL, version INTEGER NOT NULL,
                 body TEXT NOT NULL, source_refs TEXT NOT NULL, study_relations TEXT NOT NULL,
@@ -256,6 +265,7 @@ class SQLiteWrongAnswerStore:
                         identity=identity,
                     )
                     _audit(con, "register_wrong_answer_source", "wrong_answer", source_id)
+                    _SOURCE_INDEX.refresh(con)
                     result = {"source_id": source_id, "source_uri": source_uri,
                             "page_number": page_number, "question_text": question_text,
                             "student_answer": student_answer, "text_origin": origin,
@@ -418,6 +428,7 @@ class SQLiteWrongAnswerStore:
                                               if previous_provenance else None),
                 )
                 _audit(con, "save_wrong_answer_analysis", "wrong_answer_analysis", analysis_id)
+                _SOURCE_INDEX.refresh(con)
                 con.commit()
                 row = con.execute("SELECT * FROM wrong_analyses WHERE analysis_id = ?", (analysis_id,)).fetchone()
                 return self._analysis(row, get_provenance(con, "wrong_answer_analysis", analysis_id,
@@ -603,27 +614,26 @@ class SQLiteWrongAnswerStore:
         raise GatewayError("RESOURCE_NOT_FOUND", "Wrong-answer source was not found")
 
     def search(self, query: str, limit: int = 5, offset: int = 0) -> tuple[list[dict], int]:
-        query = _text(query, 500).casefold()
+        words = _text(query, 500).casefold().split()
         if type(limit) is not int or not 1 <= limit <= 20 \
-                or type(offset) is not int or not 0 <= offset <= 1000:
+                or type(offset) is not int or not 0 <= offset <= MAX_SEARCH_OFFSET:
             raise _invalid()
         self.documents._ready()
         if not self.documents.database_path.exists():
             return [], 0
         if not self.documents.database_path.is_file():
             raise GatewayError("STORAGE_UNAVAILABLE", "Local storage is unavailable")
-        with closing(self.documents._connect()) as con:
+        with closing(self.documents._connect()) as con, search_snapshot(con, words):
             if not self._has_table(con, "wrong_sources"):
                 return [], 0
-            rows = con.execute("SELECT * FROM wrong_sources ORDER BY created_at DESC, source_id LIMIT 2049").fetchall()
-            if len(rows) > 2048:
-                raise GatewayError("PAYLOAD_TOO_LARGE", "Too many wrong-answer candidates")
-            matches = []
-            for row in rows:
-                latest = con.execute("SELECT body FROM wrong_analyses WHERE source_id = ? ORDER BY version DESC LIMIT 1",
-                                     (row["source_id"],)).fetchone()
-                haystack = " ".join((row["question_text"], row["student_answer"],
-                                     latest["body"] if latest else "")).casefold()
-                if all(word in haystack for word in query.split()):
-                    matches.append(self._source(row))
-            return matches[offset:offset + limit], len(matches)
+            order = "ORDER BY s.created_at DESC, s.source_id"
+            params = []
+            candidates = _SOURCE_INDEX.candidates(con, words, params)
+            prefilter = "s.source_id" + candidates + " AND " if candidates else ""
+            hits = f"""
+                SELECT s.rowid, row_number() OVER ({order}) FROM wrong_sources s
+                WHERE {prefilter}cv_matches({_SOURCE_INDEX.text})
+            """
+            fetch = "SELECT s.* FROM wrong_sources s WHERE s.rowid IN ({ids}) " + order
+            rows, total = search_page(con, hits, params, limit, offset, fetch)
+            return [self._source(row) for row in rows], total

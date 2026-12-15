@@ -14,14 +14,25 @@ def runner():
 
 
 def test_frozen_fixture_shape_hash_and_roundtrip():
+    import copy
     r = runner()
     manifest, cases, digest = r.load_fixture()
     assert len(cases) == 32
-    assert len(digest) == 64
+    assert digest == "c64e145919f315a298fe38296a3b2a5760c5a189976ab608a6b5c66fb09d705a"
     for domain in ("study", "documents", "wrong_answer", "history"):
         assert len([c for c in cases if c["domain"] == domain]) == 8
         assert len(manifest["candidates"][domain]) >= 10
     assert r.fixture_hash(json.loads(json.dumps(manifest)), json.loads(json.dumps(cases))) == digest
+    # The same 31 quality/unsupported cases and original documents-05 query.
+    previous = copy.deepcopy(manifest)
+    previous["fixture_revision"] = previous.pop("quality_revision")
+    legacy_cases = copy.deepcopy(cases)
+    contract = next(c for c in legacy_cases if c["case_id"] == "documents-05")
+    contract["fixture_revision"] = previous["fixture_revision"]
+    contract["expected_error"] = "PAYLOAD_TOO_LARGE"
+    for key in ("probes", "expected_page", "expected_warm_samples"):
+        contract.pop(key, None)
+    assert r.fixture_hash(previous, legacy_cases) == "07ebc25e54c2003c24913fa5dbe8603d1a8b85a3fb681c7e65be6d7b82a4e8ad"
 
 
 def test_existing_arbitrary_root_is_rejected_without_mutation(tmp_path):
@@ -65,14 +76,31 @@ def test_synthetic_setup_binds_ids_without_querying_and_reopens_gateway(monkeypa
     assert sample["status"] == "ok" and sample["ranking"] == []
     assert sample["elapsed_ms"] >= 0
     probe = {**case, "case_id": "integration-only", "domain": "documents"}
-    monkeypatch.setattr(r, "load_fixture", lambda: (manifest, [probe], digest))
+    monkeypatch.setattr(r, "load_fixture", lambda suite: (manifest, [probe], digest))
     observed = r.worker(root, token, "integration-only")
     assert len(observed["warm_ms"]) == 5
     assert all(sample["status"] == "ok" for sample in observed["warm_samples"])
     assert observed["cold_ms"] >= 0 and observed["stable_rankings"]
-    with pytest.raises(r.GatewayError) as error:
-        r.gateway_for(root, state, "capacity-2049").search_documents("integration-only", 10)
-    assert error.value.code == "PAYLOAD_TOO_LARGE"
+    monkeypatch.undo()
+    from retrieval_metrics import evaluate_case
+    contract = next(case for case in cases if case["case_id"] == "documents-05")
+    capacity = r.worker(root, token, "documents-05")
+    assert capacity["status"] == "ok" and capacity["stable_rankings"]
+    assert len(capacity["warm_samples"]) == 5
+    assert capacity["native_result"] == {"total": 0, "has_more": False, "results": []}
+    expected = {
+        "all": (2049, True, ["capacity-0:p1:c1", "capacity-0:p2:c1"]),
+        "first": (2, True, ["capacity-0:p999:c1"]),
+        "next": (2, False, ["capacity-1:p999:c1"]),
+        "past-end": (2, False, []),
+        "scoped-tail": (1, False, ["capacity-2:p51:c1"]),
+        "scoped-miss": (0, False, []),
+    }
+    for sample in [capacity, *capacity["warm_samples"]]:
+        assert {name: (probe["native_result"]["total"], probe["native_result"]["has_more"],
+                       [hit["id"] for hit in probe["ranking"]])
+                for name, probe in sample["probes"].items()} == expected
+    assert evaluate_case(contract, capacity)["contract_pass"]
 
 
 def test_unsupported_filters_are_not_client_filtered():
@@ -86,7 +114,7 @@ def test_document_native_scope_and_unscoped_controls_retain_frozen_gold():
     r = runner()
     from retrieval_metrics import evaluate_case
     manifest, cases, digest = r.load_fixture()
-    assert digest == "07ebc25e54c2003c24913fa5dbe8603d1a8b85a3fb681c7e65be6d7b82a4e8ad"
+    assert manifest["quality_revision"] == "p15-synthetic-1"
     root, token = r.create_root(digest)
     r.prepare(root, token, manifest, digest)
     expected_excluded = {
@@ -127,8 +155,57 @@ def test_cli_validation_roundtrip_has_no_private_paths():
                              capture_output=True, text=True, encoding="utf-8", timeout=30)
     assert result.returncode == 0, result.stderr
     output = json.loads(result.stdout)
-    assert output["cases"] == 32 and output["fixture_revision"] == "p15-synthetic-1"
+    assert output["cases"] == 32 and output["fixture_revision"] == "p15-synthetic-2"
     assert "C:/" not in result.stdout and "C:\\" not in result.stdout
+
+
+def test_second_chinese_set_is_frozen_and_distinct():
+    r = runner()
+    manifest, cases, digest = r.load_fixture("zh-blind")
+    assert digest == "2140340db13120833de697af84c9892a6792a2566c6925f7be5c32e1f478bd28"
+    assert sum(c["should_have_result"] for c in cases) == 8
+    assert len({c["query"] for c in cases}) == 12
+    for suite in ("baseline", "zh-holdout"):
+        _, known, _ = r.load_fixture(suite)
+        assert not {c["query"] for c in known} & {c["query"] for c in cases}
+    notes = {item["id"]: item["text"] for item in manifest["candidates"]["study"]}
+    for case in cases:
+        for file_id, excerpts in case["expected_support"].items():
+            assert all(excerpt in notes[file_id] for excerpt in excerpts)
+
+
+def test_zh_holdout_is_independent_study_only_and_unscored_without_qmd():
+    import evaluate_retrieval as cli
+    import subprocess
+    r = runner()
+    validation = subprocess.run(
+        [sys.executable, str(r.REPO / "scripts/evaluate_retrieval.py"), "--validate", "--suite", "zh-holdout"],
+        capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert validation.returncode == 0, validation.stderr
+    manifest, cases, digest = r.load_fixture("zh-holdout")
+    assert digest == "17fa59868319bdfc0e9929924d5d4158aff1f519fa936ac0a14dddafa857db2f"
+    assert json.loads(validation.stdout) == {
+        "fixture_revision": "zh-holdout-1", "fixture_hash": digest, "cases": 12, "profiles": ["default"]}
+    original, old_cases, _ = r.load_fixture()
+    assert not {c["query"] for c in cases} & {c["query"] for c in old_cases}
+    assert set(manifest["candidates"]) == {"study"}
+    notes = {c["id"]: c["text"] for c in manifest["candidates"]["study"]}
+    assert not notes.keys() & {c["id"] for c in original["candidates"]["study"]}
+    assert sum(case["should_have_result"] for case in cases) == 8
+    for case in cases:
+        assert case["domain"] == "study" and not r.unsupported_filters(case)
+        for file_id, excerpts in case["expected_support"].items():
+            assert all(excerpt in notes[file_id] for excerpt in excerpts)
+            assert case["query"] not in notes[file_id]
+    report = json.loads(cli.run(suite="zh-holdout").read_text(encoding="utf-8"))
+    assert report["summary"]["coverage"] == {
+        "all": 12, "quality_supported": 0, "unsupported": 12, "errors": 0, "contract": 0, "contract_pass": 0}
+    assert report["fixture_hash"] == digest
+    assert report["quality_supported_case_ids"] == []
+    assert report["summary"]["macro"]["recall@10"]["value"] is None
+    assert set(report["backends"]) == {"study"}
+    assert "legacy_history" not in report
+    assert all(item["observation"].get("runtime_error") == "QMD_RUNTIME_NOT_SUPPLIED" for item in report["cases"])
 
 
 def test_real_qmd_owned_runtime_integration_only():
@@ -219,6 +296,7 @@ print(json.dumps([gateway.search_study(sys.argv[2],10)['results'] for _ in range
 
 
 def test_report_manifest_roundtrip_and_frozen_unsupported_even_on_worker_failure(monkeypatch):
+    import hashlib
     import evaluate_retrieval as cli
     monkeypatch.setattr(cli, "prepare", lambda *args: {"qmd_ready": False})
     monkeypatch.setattr(cli, "invoke_worker", lambda *args: {"status": "error", "error": "WORKER_TIMEOUT", "ranking": [], "warm_ms": []})
@@ -227,6 +305,12 @@ def test_report_manifest_roundtrip_and_frozen_unsupported_even_on_worker_failure
     assert report["summary"]["coverage"]["quality_supported"] == len(report["quality_supported_case_ids"])
     assert report["qmd"]["qmd_ready"] is False
     assert report["code_files_sha256"]["scripts/retrieval_runner.py"]
+    for name in ("src/cognivault/chinese_study.py", "src/cognivault/adapters/_substring_search.py"):
+        assert report["code_files_sha256"][name] == hashlib.sha256((cli.REPO / name).read_bytes()).hexdigest()
+    assert report["backends"] == {"study": "Gateway.search_study", "documents": "Gateway.search_documents",
+                                  "wrong_answer": "Gateway.search_wrong_answers",
+                                  "history": "Gateway.search_canonical_conversations / Gateway.search_history_sources"}
+    assert report["quality_revision"] == "p15-synthetic-1"
     assert report["fixture_hash"] == runner().load_fixture()[2]
     assert str(path.parent) not in path.read_text(encoding="utf-8")
 

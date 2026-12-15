@@ -127,7 +127,9 @@ class HarnessNoToolsAdapter(HttpsChatAdapter):
                         or wire["isolation"] != {"tools": 0, "profile_loader": False,
                                                  "sessions": False, "network_requests": 1}
                         or set(evidence) != {"requested_model", "provider_reported_model",
-                            "request_sha256", "response_sha256", "execution_scope", "adapter_id", "adapter_version"}
+                            "request_sha256", "response_sha256", "execution_scope", "adapter_id", "adapter_version",
+                            "harness_version"}
+                        or not identifier(evidence["harness_version"])
                         or evidence["requested_model"] != self.model
                         or evidence["adapter_id"] != self.descriptor.agent_id
                         or evidence["adapter_version"] != self.descriptor.version

@@ -41,7 +41,7 @@ def prepare(root, learning=False):
     g.normalize_history_sources(snap["source_set_sha256"])
     ref = g.search_canonical_messages("current goal")["results"][0]["message_id"]
     doc = g.ingest_documents([dict(title="Invented physics textbook", media_type="text/plain", content_base64=base64.b64encode(b"physics: Newton second law F=ma. Draw a force diagram, include friction, then compute acceleration.").decode())])["documents"][0]
-    wrong = g.register_wrong_answer_source(doc["document_uri"], "physics: compute acceleration on a rough surface", "I forgot friction in the force diagram", 1)
+    g.register_wrong_answer_source(doc["document_uri"], "physics: compute acceleration on a rough surface", "I forgot friction in the force diagram", 1)
     g.create_memory("self", "goal", "engineering, strengthen physics foundations", [ref], "synthetic-goal", epistemic_status="verified", verification_note="Reviewed explicit current goal in the recent invented user message", provenance={"reported_agent":"synthetic-fixture"})
     if learning:
         recent = g.search_canonical_messages("近期物理学习")["results"][0]["message_id"]

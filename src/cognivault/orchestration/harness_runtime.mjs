@@ -56,7 +56,8 @@ try {
   if (!isAbsolute(modules ?? '') || !isAbsolute(credentials ?? '')) fail('EXECUTOR_BLOCKED');
   const load = name => import(pathToFileURL(join(modules, '@deepseek-ai', name, 'lib/index.js')).href);
   const version = JSON.parse(await readFile(join(modules, '@deepseek-ai/dsh/package.json'), 'utf8')).version;
-  if (version !== '0.2.1-rc.3') fail('EXECUTOR_BLOCKED');
+  const accountV3 = version === '0.3.0-rc.2';
+  if (!accountV3 && !['0.2.1-rc.3', '0.2.2-rc.1'].includes(version)) fail('EXECUTOR_BLOCKED');
   const parts = [];
   let size = 0;
   for await (const part of process.stdin) {
@@ -70,7 +71,9 @@ try {
   const { LlmRuntime, createUserMessage } = await load('dsh-llm');
   const { LocalCredentialProvider } = await load('dsh-credentials-local');
   const { AuthorizationService } = await load('dsh-authorization');
-  const { PlatformAccount } = await load('dsh-deepseek-account-platform');
+  const account = await load(accountV3 ? 'dsh-deepseek-account' : 'dsh-deepseek-account-platform');
+  const PlatformAccount = accountV3 ? account.DeepSeekAccount : account.PlatformAccount;
+  const authPlugins = accountV3 ? [[(await load('dsh-deepseek-auth')).DeepSeekAuth, {}]] : [];
   const provider = await load(request.provider === 'deepseek-account' ? 'dsh-llm-deepseek-account' : 'dsh-llm-deepseek-api-key');
   class ReadOnlyCredentials extends LocalCredentialProvider {
     async migrateFlatDocument() { fail('EXECUTOR_BLOCKED'); }
@@ -86,6 +89,7 @@ try {
     [LlmRuntime, {}], [ReadOnlyCredentials, { path: credentials, watch: false }],
     [AuthorizationService, {}], [PlatformAccount, { desktopPlatform: 'win32',
       platformOrigin: 'https://platform.deepseek.com', inferenceOrigin: 'https://api.deepseek.com' }],
+    ...authPlugins,
     [provider, { baseURL: 'https://api.deepseek.com/anthropic', thinking: 'disabled', maxTokens: 2048 }],
   ]) {
     const fiber = ctx.plugin(plugin, config);
@@ -145,7 +149,7 @@ try {
   if (!providerModel || !requestHash || !responseHash || networkRequests !== 1) fail('INVALID_RESPONSE');
   emit({ result_text: text, evidence: { requested_model: request.model,
     provider_reported_model: providerModel, request_sha256: requestHash,
-    response_sha256: responseHash, execution_scope: 'external-model',
+    response_sha256: responseHash, execution_scope: 'external-model', harness_version: version,
     adapter_id: request.binding.adapter_id, adapter_version: request.binding.adapter_version },
     isolation: { tools: 0, profile_loader: false, sessions: false, network_requests: 1 } });
   process.exit(0);

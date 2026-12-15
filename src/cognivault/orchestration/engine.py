@@ -297,7 +297,8 @@ class Engine:
             if type(value) is not str or re.fullmatch(r'[0-9a-f]{64}', value) is None:
                 raise ValueError('INVALID_RESULT')
             safe[key] = value
-        for key in ('adapter_id', 'adapter_version', 'requested_model', 'provider_reported_model', 'execution_scope'):
+        for key in ('adapter_id', 'adapter_version', 'harness_version', 'requested_model',
+                    'provider_reported_model', 'execution_scope'):
             value = evidence.get(key)
             if value is not None:
                 if not identifier(value):

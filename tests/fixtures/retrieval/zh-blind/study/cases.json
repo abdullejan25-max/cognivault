@@ -1,0 +1,326 @@
+[
+  {
+    "case_id": "blind-zh-b-01",
+    "domain": "study",
+    "path": "study",
+    "query": "扇形面积该怎么算呀？",
+    "query_type": [
+      "natural_language",
+      "chinese"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:reading-11.md"
+    ],
+    "relevance_grades": {
+      "study:reading-11.md": 3
+    },
+    "expected_locators": {
+      "study:reading-11.md": {
+        "source_id": "study:reading-11.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:reading-11.md": [
+        "用这一比例乘圆面积即可"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-02",
+    "domain": "study",
+    "path": "study",
+    "query": "语文里说的对偶是什么意思？",
+    "query_type": [
+      "natural_language",
+      "chinese"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:reading-07.md"
+    ],
+    "relevance_grades": {
+      "study:reading-07.md": 3
+    },
+    "expected_locators": {
+      "study:reading-07.md": {
+        "source_id": "study:reading-07.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:reading-07.md": [
+        "字数相等、结构相同或相近的两个语句成对排列"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-03",
+    "domain": "study",
+    "path": "study",
+    "query": "请问月食是怎么形成的？",
+    "query_type": [
+      "natural_language",
+      "chinese"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:reading-04.md"
+    ],
+    "relevance_grades": {
+      "study:reading-04.md": 3
+    },
+    "expected_locators": {
+      "study:reading-04.md": {
+        "source_id": "study:reading-04.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:reading-04.md": [
+        "地球居中，月球进入地球的影子"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-04",
+    "domain": "study",
+    "path": "study",
+    "query": "冲积扇一般在什么地方形成啊？",
+    "query_type": [
+      "natural_language",
+      "chinese"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:reading-01.md"
+    ],
+    "relevance_grades": {
+      "study:reading-01.md": 3
+    },
+    "expected_locators": {
+      "study:reading-01.md": {
+        "source_id": "study:reading-01.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:reading-01.md": [
+        "冲积扇常形成于河流出山口"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-05",
+    "domain": "study",
+    "path": "study",
+    "query": "能给我讲讲什么叫机会成本吗？",
+    "query_type": [
+      "natural_language",
+      "chinese"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:reading-03.md"
+    ],
+    "relevance_grades": {
+      "study:reading-03.md": 3
+    },
+    "expected_locators": {
+      "study:reading-03.md": {
+        "source_id": "study:reading-03.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:reading-03.md": [
+        "所放弃的其他可行方案中价值最高的那一个所能带来的收益"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-06",
+    "domain": "study",
+    "path": "study",
+    "query": "什么是科举制？",
+    "query_type": [
+      "natural_language",
+      "chinese"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:reading-09.md"
+    ],
+    "relevance_grades": {
+      "study:reading-09.md": 3
+    },
+    "expected_locators": {
+      "study:reading-09.md": {
+        "source_id": "study:reading-09.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:reading-09.md": [
+        "通过分科考试选拔官员的制度"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-07",
+    "domain": "study",
+    "path": "study",
+    "query": "花盆放在窗边，小苗怎么老往亮的那边长？",
+    "query_type": [
+      "natural_language",
+      "chinese"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:reading-05.md"
+    ],
+    "relevance_grades": {
+      "study:reading-05.md": 3
+    },
+    "expected_locators": {
+      "study:reading-05.md": {
+        "source_id": "study:reading-05.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:reading-05.md": [
+        "背光侧通常比向光侧生长得快，因而弯向光源"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-08",
+    "domain": "study",
+    "path": "study",
+    "query": "筷子斜着插进水杯里，怎么瞧着跟折了似的？",
+    "query_type": [
+      "natural_language",
+      "chinese"
+    ],
+    "should_have_result": true,
+    "relevant_ids": [
+      "study:reading-10.md"
+    ],
+    "relevance_grades": {
+      "study:reading-10.md": 3
+    },
+    "expected_locators": {
+      "study:reading-10.md": {
+        "source_id": "study:reading-10.md",
+        "page_number": null,
+        "chapter_id": null
+      }
+    },
+    "expected_support": {
+      "study:reading-10.md": [
+        "水下物体的像会比实际位置浅"
+      ]
+    },
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-09",
+    "domain": "study",
+    "path": "study",
+    "query": "月食和月相变化的周期分别有多长？",
+    "query_type": [
+      "natural_language",
+      "chinese",
+      "no_result",
+      "topic_overlap"
+    ],
+    "should_have_result": false,
+    "relevant_ids": [],
+    "relevance_grades": {},
+    "expected_locators": {},
+    "expected_support": {},
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-10",
+    "domain": "study",
+    "path": "study",
+    "query": "清末废除科举制具体是哪一年啊？",
+    "query_type": [
+      "natural_language",
+      "chinese",
+      "no_result",
+      "topic_overlap"
+    ],
+    "should_have_result": false,
+    "relevant_ids": [],
+    "relevance_grades": {},
+    "expected_locators": {},
+    "expected_support": {},
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-11",
+    "domain": "study",
+    "path": "study",
+    "query": "冲积扇上种哪种水果比较合适？",
+    "query_type": [
+      "natural_language",
+      "chinese",
+      "no_result",
+      "topic_overlap"
+    ],
+    "should_have_result": false,
+    "relevant_ids": [],
+    "relevance_grades": {},
+    "expected_locators": {},
+    "expected_support": {},
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  },
+  {
+    "case_id": "blind-zh-b-12",
+    "domain": "study",
+    "path": "study",
+    "query": "数学里的对偶数是怎么做乘法的？",
+    "query_type": [
+      "natural_language",
+      "chinese",
+      "no_result",
+      "topic_overlap"
+    ],
+    "should_have_result": false,
+    "relevant_ids": [],
+    "relevance_grades": {},
+    "expected_locators": {},
+    "expected_support": {},
+    "filters": {},
+    "fixture_revision": "blind-zh-b-20261212"
+  }
+]

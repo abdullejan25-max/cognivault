@@ -3,6 +3,9 @@
 [CmdletBinding()]
 param(
     [switch]$NonInteractive,
+    [switch]$UserInstall,
+    [switch]$WithSemantic,
+    [string]$ProfilePath = '',
     [ValidateSet('codex', 'none')][string]$HostName = 'codex',
     [string]$ToolsDirectory = '',
     [ValidateRange(1, 3600)][int]$TimeoutSeconds = 1200
@@ -129,8 +132,26 @@ try {
     Invoke-InstallerProcess -Executable $uvExecutable -Arguments @('--version') -Seconds 30
 
     $stage = '安装 Python 和项目依赖'
+    if ($UserInstall) {
+        $stage = '安装独立的用户级运行环境'
+        $arguments = @('run', '--no-project', '--python', '3.11', '--', 'python', '-I', '-X', 'utf8',
+                       (Join-Path $projectRoot 'scripts/install_user.py'), '--uv', $uvExecutable, '--host', $HostName)
+        if ($WithSemantic) { $arguments += '--semantic' }
+        if ($ProfilePath) {
+            if (-not [IO.Path]::IsPathRooted($ProfilePath)) { throw 'ProfilePath 必须是绝对路径。' }
+            $arguments += @('--profile', $ProfilePath)
+        }
+        Invoke-InstallerProcess -Executable $uvExecutable -Arguments $arguments
+        exit 0
+    }
+    if ($ProfilePath) { throw 'ProfilePath 仅适用于 -UserInstall。' }
+    if ($WithSemantic) { throw 'WithSemantic 仅适用于 -UserInstall。' }
     Write-Host "`n[2/3] 准备 Python 3.11 和项目依赖，首次下载可能需要几分钟..."
-    Invoke-InstallerProcess -Executable $uvExecutable -Arguments @('sync', '--locked', '--no-editable', '--python', '3.11', '--project', $projectRoot)
+    # Refresh same-version source edits and avoid shared hardlinks in the startup fingerprint.
+    Invoke-InstallerProcess -Executable $uvExecutable -Arguments @(
+        'sync', '--locked', '--no-editable', '--python', '3.11', '--project', $projectRoot,
+        '--reinstall-package', 'cognivault', '--link-mode', 'copy'
+    )
     $pythonExecutable = Join-Path $projectRoot '.venv/Scripts/python.exe'
     if (-not (Test-Path -LiteralPath $pythonExecutable -PathType Leaf)) { throw '项目 Python 环境未创建。' }
 

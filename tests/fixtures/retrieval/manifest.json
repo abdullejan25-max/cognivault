@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
-  "fixture_revision": "p15-synthetic-1",
+  "fixture_revision": "p15-synthetic-2",
+  "quality_revision": "p15-synthetic-1",
   "authorship": "Entirely invented independent gold; frozen before any retrieval query.",
   "seed": 15,
   "order": [

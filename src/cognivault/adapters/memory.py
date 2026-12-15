@@ -1,72 +1,25 @@
 """Append-only durable assertions; the Gateway resolves evidence and permissions."""
 
 from contextlib import closing
-import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import sqlite3
 import stat
 from uuid import uuid4
 
 from ..contracts import GatewayError
-from ..provenance import (ReportedIdentity, ensure_provenance_schema,
-                          get_provenance, insert_provenance, utc_now)
-from .documents import _path_has_reparse_point
-
-
-MEMORY_ID = re.compile(r"memory:[0-9a-f]{32}\Z")
-EVIDENCE_ID = re.compile(
-    r"(?:history:[0-9a-f]{64}|message:[0-9a-f]{64}|"
-    r"(?:document|wrong-answer)://sha256/[0-9a-f]{64})\Z"
+# Retain the historical adapter exports for existing callers and old receipts.
+from ..memory_contracts import (
+    MEMORY_ID, REQUEST_KEY, EVIDENCE_ID as EVIDENCE_ID, RECORD_HASH as RECORD_HASH,
+    invalid_memory as _invalid, normalized, payload_digest as _digest,
+    target_guard as target_guard, validate_assessment, validate_references as _references,
+    validate_target_guard, validate_text as _text,
 )
-REQUEST_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}\Z")
-RECORD_HASH = re.compile(r"[0-9a-f]{64}\Z")
-
-
-def _invalid() -> GatewayError:
-    return GatewayError("INVALID_ARGUMENT", "Invalid Memory request")
-
-
-def _text(value: object, maximum: int) -> str:
-    if type(value) is not str or not 1 <= len(value.strip()) <= maximum or len(value) > maximum \
-            or any(ord(ch) < 32 and ch not in "\n\t" for ch in value):
-        raise _invalid()
-    return value.strip()
-
-
-def _references(value: object) -> list[str]:
-    if type(value) is not list or not 1 <= len(value) <= 16 \
-            or any(type(ref) is not str or EVIDENCE_ID.fullmatch(ref) is None for ref in value) \
-            or len(value) != len(set(value)):
-        raise _invalid()
-    return sorted(value)
-
-
-def _digest(payload: dict) -> str:
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def validate_target_guard(guard: object) -> dict:
-    """A read binding, not an authorization token or a semantic truth claim."""
-    if type(guard) is not dict or set(guard) != {"memory_id", "subject", "predicate", "version", "record_sha256"}:
-        raise _invalid()
-    if type(guard["memory_id"]) is not str or MEMORY_ID.fullmatch(guard["memory_id"]) is None \
-            or type(guard["version"]) is not int or not 1 <= guard["version"] <= 1000000 \
-            or type(guard["record_sha256"]) is not str or RECORD_HASH.fullmatch(guard["record_sha256"]) is None:
-        raise _invalid()
-    _text(guard["subject"], 200)
-    _text(guard["predicate"], 120)
-    return dict(guard)
-
-
-def target_guard(record: dict) -> dict:
-    fields = ("memory_id", "subject", "predicate", "version", "value", "state",
-              "source_refs", "epistemic_status", "verification_note", "recorded_at")
-    return {**{k: record[k] for k in ("memory_id", "subject", "predicate", "version")},
-            "record_sha256": _digest({k: record[k] for k in fields})}
+from ..provenance import ReportedIdentity, insert_provenance, utc_now
+from .documents import _path_has_reparse_point
+from .memory_integrity import verify_integrity
+from .memory_sql import ensure_candidate_schema, ensure_memory_schema, read_record
 
 
 class SQLiteMemoryStore:
@@ -100,8 +53,7 @@ class SQLiteMemoryStore:
                 con = sqlite3.connect(path, timeout=5)
             else:
                 con = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)
-            import unicodedata
-            con.create_function("cv_normalized", 1, lambda v: " ".join(unicodedata.normalize("NFKC", v).casefold().split()), deterministic=True)
+            con.create_function("cv_normalized", 1, normalized, deterministic=True)
             con.row_factory = sqlite3.Row
             con.execute("PRAGMA foreign_keys=ON")
             return con
@@ -144,8 +96,7 @@ class SQLiteMemoryStore:
             # path check. Keep all four O_EXCL descriptors through publication.
             with closing(sqlite3.connect(":memory:")) as con:
                 self._schema(con)
-                from ..memory_candidates import schema as candidate_schema
-                candidate_schema(con)
+                ensure_candidate_schema(con)
                 con.commit()
                 serialize = getattr(con, "serialize", None)
                 if not callable(serialize):
@@ -177,94 +128,11 @@ class SQLiteMemoryStore:
                 os.close(fd)
 
     def verify_integrity(self) -> dict:
-        from .memory_integrity import verify_integrity
         return verify_integrity(self)
 
-    @staticmethod
-    def _schema(con: sqlite3.Connection) -> None:
-        con.executescript("""
-            CREATE TABLE IF NOT EXISTS memory_facts(
-                memory_id TEXT PRIMARY KEY,
-                subject TEXT NOT NULL,
-                predicate TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS memory_versions(
-                memory_id TEXT NOT NULL REFERENCES memory_facts(memory_id),
-                version INTEGER NOT NULL CHECK(version > 0),
-                value TEXT NOT NULL,
-                state TEXT NOT NULL CHECK(state IN ('active', 'retired')),
-                source_refs TEXT NOT NULL,
-                recorded_at TEXT NOT NULL,
-                PRIMARY KEY(memory_id, version)
-            );
-            CREATE TABLE IF NOT EXISTS memory_assessments(
-                memory_id TEXT NOT NULL, version INTEGER NOT NULL,
-                epistemic_status TEXT NOT NULL CHECK(epistemic_status IN ('unverified','verified','inference')),
-                verification_note TEXT, PRIMARY KEY(memory_id, version),
-                FOREIGN KEY(memory_id, version) REFERENCES memory_versions(memory_id, version)
-            );
-            CREATE TRIGGER IF NOT EXISTS memory_assessments_no_update
-                BEFORE UPDATE ON memory_assessments BEGIN SELECT RAISE(ABORT,'immutable assessment'); END;
-            CREATE TRIGGER IF NOT EXISTS memory_assessments_no_delete
-                BEFORE DELETE ON memory_assessments BEGIN SELECT RAISE(ABORT,'immutable assessment'); END;
-            CREATE INDEX IF NOT EXISTS memory_fact_slot ON memory_facts(subject, predicate);
-            CREATE TABLE IF NOT EXISTS memory_requests(
-                idempotency_key TEXT PRIMARY KEY,
-                request_sha256 TEXT NOT NULL,
-                memory_id TEXT NOT NULL,
-                version INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS operation_audit(
-                audit_id INTEGER PRIMARY KEY,
-                operation TEXT NOT NULL,
-                resource_type TEXT NOT NULL,
-                resource_id TEXT NOT NULL,
-                occurred_at TEXT NOT NULL,
-                outcome TEXT NOT NULL
-            );
-            CREATE TRIGGER IF NOT EXISTS memory_facts_no_update
-                BEFORE UPDATE ON memory_facts BEGIN SELECT RAISE(ABORT,'immutable memory identity'); END;
-            CREATE TRIGGER IF NOT EXISTS memory_facts_no_delete
-                BEFORE DELETE ON memory_facts BEGIN SELECT RAISE(ABORT,'immutable memory identity'); END;
-            CREATE TRIGGER IF NOT EXISTS memory_versions_no_update
-                BEFORE UPDATE ON memory_versions BEGIN SELECT RAISE(ABORT,'immutable memory evidence'); END;
-            CREATE TRIGGER IF NOT EXISTS memory_versions_no_delete
-                BEFORE DELETE ON memory_versions BEGIN SELECT RAISE(ABORT,'immutable memory evidence'); END;
-        """)
-        ensure_provenance_schema(con, "memory", backfill=False)
-
-    @staticmethod
-    def _record(con: sqlite3.Connection, memory_id: str, version: int | None = None) -> dict | None:
-        query = (
-            "SELECT f.memory_id, f.subject, f.predicate, f.created_at, "
-            "v.version, v.value, v.state, v.source_refs, v.recorded_at "
-            "FROM memory_facts f JOIN memory_versions v USING(memory_id) "
-            "WHERE f.memory_id=? "
-        )
-        if version is None:
-            query += "AND v.version=(SELECT MAX(version) FROM memory_versions WHERE memory_id=f.memory_id)"
-            args = (memory_id,)
-        else:
-            query += "AND v.version=?"
-            args = (memory_id, version)
-        row = con.execute(query, args).fetchone()
-        if row is None:
-            return None
-        result = dict(row)
-        result["source_refs"] = json.loads(result["source_refs"])
-        # Read old PR 10 databases without migration or modifying schema.
-        assessment = None
-        if con.execute("SELECT 1 FROM sqlite_master WHERE name='memory_assessments'").fetchone():
-            assessment = con.execute("SELECT epistemic_status,verification_note FROM memory_assessments "
-                                     "WHERE memory_id=? AND version=?", (memory_id, result["version"])).fetchone()
-        result["epistemic_status"] = assessment[0] if assessment else "unverified"
-        result["verification_note"] = assessment[1] if assessment else None
-        result["verification_trust"] = "reported" if result["epistemic_status"] == "verified" else "unavailable"
-        result["evidence_verified"] = False
-        result["write_provenance"] = get_provenance(con, "memory", memory_id, result["version"])
-        result["target_guard"] = target_guard(result)
-        return result
+    _schema = staticmethod(ensure_memory_schema)
+    _record = staticmethod(read_record)
+    _assessment = staticmethod(validate_assessment)
 
     @staticmethod
     def _audit(con: sqlite3.Connection, operation: str, memory_id: str) -> None:
@@ -463,15 +331,6 @@ class SQLiteMemoryStore:
                         "total": total}
         except (sqlite3.Error, OSError):
             raise GatewayError("STORAGE_UNAVAILABLE", "Memory storage is unavailable") from None
-
-    @staticmethod
-    def _assessment(status, note):
-        if type(status) is not str or status not in {"unverified", "verified", "inference"}:
-            raise _invalid()
-        if note is not None:
-            _text(note, 1000)
-        if status == "verified" and note is None:
-            raise _invalid()
 
     @staticmethod
     def _same(record, value, refs, state, status, note):

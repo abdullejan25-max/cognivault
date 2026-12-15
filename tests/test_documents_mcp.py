@@ -194,6 +194,18 @@ def test_file_ingest_uses_configured_relative_root_and_rejects_escape(tmp_path: 
     assert str(source_root) not in json.dumps(gateway.ingest_document_file("lesson.pdf"))
 
 
+@pytest.mark.parametrize("kind", ["asset", "document"])
+def test_file_ingest_rejects_windows_drive_relative_root_before_io(tmp_path, kind):
+    gateway = Gateway(AppConfig("0.1.0", asset_ingest_root=tmp_path), None,
+                      capabilities=frozenset({"ingest"}))
+    with pytest.raises(GatewayError) as exc:
+        if kind == "asset":
+            gateway.register_asset_from_file(r"\outside.jpg", "image/jpeg")
+        else:
+            gateway.ingest_document_file(r"\outside.pdf")
+    assert exc.value.code == "INVALID_ARGUMENT"
+
+
 def test_file_ingest_verifies_actual_open_handle_target(tmp_path: Path, monkeypatch) -> None:
     source_root = tmp_path / "sources"
     asset_root = tmp_path / "assets"

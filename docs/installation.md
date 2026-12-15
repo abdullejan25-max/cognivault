@@ -1,6 +1,32 @@
 # 安装 CogniVault
 
-## Windows 新用户
+## 跨目录使用
+
+双击 `install-user.cmd`，或从源码目录用 PowerShell 7 执行以下命令。它安装独立的用户版，并在当前用户的 Codex 中注册只读服务。新会话可能在任何工作目录使用该服务。
+
+```powershell
+pwsh -NoProfile -File ./scripts/install.ps1 -NonInteractive -UserInstall
+```
+
+- 首次安装在 `%LOCALAPPDATA%\CogniVault\user` 创建独立的 `profile.toml`，只启用读取能力，默认没有个人数据源。重装保留此文件。要只安装并生成示例、不改 Codex 注册，在上面的命令后加 `-HostName none`。此选项保留先前的注册。
+- 仅在允许所有相关会话读取资料后，才添加 `-ProfilePath` 并指定已配置的 TOML 文件绝对路径。运行时直接引用该文件，之后对资料路径的修改也会影响这些会话。安装器不会复制个人资料。即使指定配置允许写入，安装器生成的启动参数仍限制为只读。此限制只适用于该启动方式。项目级配置独立管理。
+- 依赖与打包后的代码位于 `versions\<构建标识>`，客户端直接启动固定解释器，无需打开源码项目。安装器校验启动所需的依赖、包版本和源码指纹后再切换注册。升级时从新源码重新运行安装器。旧版本保留，已打开的聊天可能仍使用旧进程。
+- 安装器只管理自己写入且内容未被改动的注册块。更改已有非空配置前会在旁边创建 `.bak` 备份。备份可能含客户端私有配置，请勿上传。有同名自定义服务或旧名 `study_system` 时会停止并保留原配置。
+- 同目录的 `hermes.yaml` 和 `workbuddy.json` 是每次安装都会重新生成的示例，包含本机路径。按客户端要求合并服务条目，不要用示例覆盖客户端原配置。仅生成文件无法验证客户端实际加载。
+
+需要试用[本地语义检索](semantic-study.md)时，可运行 `.\install-user.cmd -NonInteractive -HostName none -WithSemantic`。这个选项只为用户版添加推理依赖，保留已有客户端注册。模型文件、允许检索的笔记和启用方式需要单独配置。安装器检测到所选配置已使用 `backend = "semantic"` 时也会准备这些依赖。
+
+开发者可以用[隔离客户端验收脚本](host-acceptance.md)检查三份示例的连接情况。它会分别记录命令行和协议检查结果。
+
+在与源码无关的目录新建 Codex 会话，调用 `cognivault.health_report`。核对 `runtime.package_version`、`runtime.startup_source_sha256` 和数据源状态。`gateway_version` 来自配置文件，可能早于实际安装版本。重新启动后 `runtime.instance_id` 应变化。空白配置报告未接入数据源是预期行为。
+
+要断开安装器管理的 Codex 用户级注册，在源码目录运行以下命令。保留个人配置、资料、运行环境和其他客户端的注册。
+
+```powershell
+uv run --no-project --python 3.11 -- python -I -X utf8 scripts/install_user.py --disconnect-codex
+```
+
+## Windows 新用户（项目级安装）
 
 1. 从 GitHub 下载源码包，解压到自己准备长期使用的目录。
 2. 双击根目录的 `install.cmd`，等待三个阶段完成。首次运行需联网下载软件依赖。

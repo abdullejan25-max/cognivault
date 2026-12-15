@@ -15,7 +15,7 @@ import sqlite3
 import tempfile
 from uuid import uuid4
 
-from ..adapters.documents import _path_has_reparse_point, _stream_signature
+from ..adapters.documents import _stream_signature
 from ..adapters.legacy_sources import LegacySourceInput, SQLiteLegacySourceStore, validate_input
 from ..provenance import ReportedIdentity
 from .inventory import _open_verified_source, _private_sqlite_snapshot

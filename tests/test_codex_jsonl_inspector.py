@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+import sys
 
 import pytest
 
@@ -195,6 +196,18 @@ def test_inspector_reports_session_id_and_ordinal_relations_as_counts(
     assert result.record_ordinal_regression_count == 1
     assert "private-one" not in repr(result)
     assert "private-model" not in repr(result)
+
+
+def test_inspector_skips_excessive_integer_and_continues(tmp_path, monkeypatch):
+    limit = sys.get_int_max_str_digits()
+    if not 0 < limit < 100_000:
+        pytest.skip("Needs the interpreter's integer conversion limit")
+    bad_line = b'{"private":' + b"1" * (limit + 1) + b"}\n"
+    store, snapshot = _snapshot(tmp_path, monkeypatch, {"synthetic.jsonl": bad_line + b"{}\n"})
+    result = inspect_codex_snapshot(store, snapshot.stored_path, expected_digest=snapshot.snapshot_sha256)
+    assert result.malformed_json_line_count == 1
+    assert result.valid_json_record_count == 1
+    assert result.duplicate_json_key_line_count == 0
 
 
 def test_inspector_counts_duplicate_json_key_lines_without_exposing_keys_or_values(

@@ -192,9 +192,81 @@
       "time_range": null,
       "source_system": null
     },
-    "fixture_revision": "p15-synthetic-1",
+    "fixture_revision": "p15-synthetic-2",
     "measurement": "contract",
-    "expected_error": "PAYLOAD_TOO_LARGE",
+    "expected_page": {"total": 0, "has_more": false, "hits": []},
+    "expected_warm_samples": 5,
+    "probes": [
+      {
+        "name": "all",
+        "query": "Invented capacity",
+        "limit": 2,
+        "offset": 0,
+        "expected_page": {
+          "total": 2049,
+          "has_more": true,
+          "hits": [
+            {"id": "capacity-0:p1:c1", "source_id": "capacity-0", "page_number": 1, "evidence": "Invented capacity batch 0 page 1"},
+            {"id": "capacity-0:p2:c1", "source_id": "capacity-0", "page_number": 2, "evidence": "Invented capacity batch 0 page 2"}
+          ]
+        }
+      },
+      {
+        "name": "first",
+        "query": "page 999",
+        "limit": 1,
+        "offset": 0,
+        "expected_page": {
+          "total": 2,
+          "has_more": true,
+          "hits": [
+            {"id": "capacity-0:p999:c1", "source_id": "capacity-0", "page_number": 999, "evidence": "Invented capacity batch 0 page 999"}
+          ]
+        }
+      },
+      {
+        "name": "next",
+        "query": "page 999",
+        "limit": 1,
+        "offset": 1,
+        "expected_page": {
+          "total": 2,
+          "has_more": false,
+          "hits": [
+            {"id": "capacity-1:p999:c1", "source_id": "capacity-1", "page_number": 999, "evidence": "Invented capacity batch 1 page 999"}
+          ]
+        }
+      },
+      {
+        "name": "past-end",
+        "query": "page 999",
+        "limit": 1,
+        "offset": 2,
+        "expected_page": {"total": 2, "has_more": false, "hits": []}
+      },
+      {
+        "name": "scoped-tail",
+        "query": "Invented capacity",
+        "filters": {"source_ids": ["capacity-2"], "page_range": [51, 51]},
+        "limit": 1,
+        "offset": 0,
+        "expected_page": {
+          "total": 1,
+          "has_more": false,
+          "hits": [
+            {"id": "capacity-2:p51:c1", "source_id": "capacity-2", "page_number": 51, "evidence": "Invented capacity batch 2 page 51"}
+          ]
+        }
+      },
+      {
+        "name": "scoped-miss",
+        "query": "Invented capacity",
+        "filters": {"source_ids": ["capacity-2"], "page_range": [52, 52]},
+        "limit": 1,
+        "offset": 0,
+        "expected_page": {"total": 0, "has_more": false, "hits": []}
+      }
+    ],
     "profile": "capacity-2049"
   },
   {
