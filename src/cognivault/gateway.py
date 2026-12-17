@@ -368,6 +368,23 @@ class Gateway:
                 "analyses": safe_analyses, "total": total,
                 "has_more": offset + len(analyses) < total}
 
+    def search_learning(self, query: str, domains: list[str] | None = None, limit: int = 3) -> dict:
+        from .learning_search import search_learning
+        return search_learning(self, query, domains, limit)
+
+    def get_practice(self, source_id: str, limit: int = 20, offset: int = 0) -> dict:
+        from .practice import get_practice
+        return get_practice(self, source_id, limit, offset)
+
+    def record_practice(self, source_id: str, date: str, outcome: str, idempotency_key: str,
+                        expected_version: int, provenance: dict | None = None) -> dict:
+        from .practice import record_practice
+        return record_practice(self, source_id, date, outcome, idempotency_key, expected_version, provenance)
+
+    def plan_review(self, source_ids: list[str], as_of: str, limit: int = 10) -> dict:
+        from .review_session import plan_review
+        return plan_review(self, source_ids, as_of, limit)
+
     def search_wrong_answers(self, query: str, limit: int = 5, offset: int = 0) -> dict:
         self._require_capability("read")
         results, total = self._wrong_answers().search(query, limit, offset)

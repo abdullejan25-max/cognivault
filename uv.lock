@@ -159,7 +159,7 @@ wheels = [
 
 [[package]]
 name = "cognivault"
-version = "0.10.0"
+version = "0.14.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },

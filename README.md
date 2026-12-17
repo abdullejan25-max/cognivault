@@ -23,6 +23,8 @@ CogniVault 让 AI 助手查阅本机的教材、错题和聊天记录，也能�
 
 **Windows 安装选项**　双击 `install.cmd` 配置当前项目。希望在不同目录下启动同一份 CogniVault，可以双击 `install-user.cmd`。后者将只读服务注册到当前用户的 Codex，首次使用空白配置。请先阅读[访问范围和断开方式](docs/installation.md#跨目录使用)。Hermes 和 WorkBuddy 只生成接入示例。
 
+**新版功能**　v0.14.0 支持[统一检索](docs/learning-search.md)和[错题重做与跨客户端复习](docs/learning-review.md)。当前安装的客户端可用哪些功能，取决于它实际连接的服务版本和权限。
+
 ## 能做什么
 
 - **查教材和文档**：搜索接入的资料，查看 PDF 原页，需要时识别扫描页中的文字。
@@ -118,7 +120,7 @@ uv sync --project . --no-editable --reinstall-package cognivault
 
 ## 版本与文档
 
-当前正式版本是 [v0.10.0](https://github.com/abdullejan25-max/cognivault/releases/tag/v0.10.0)，新增跨客户端学习检索、引文核对和 Windows 用户级安装。完整变更见[发行说明](docs/releases/v0.10.0.md)。
+当前正式版本是 [v0.14.0](https://github.com/abdullejan25-max/cognivault/releases/tag/v0.14.0)，新增统一检索、错题重做、知识点复习和跨客户端进度交接。完整变更见[发行说明](docs/releases/v0.14.0.md)。
 
 - [项目进展与已知限制](docs/current-state.md)
 - [架构说明](docs/architecture.md)

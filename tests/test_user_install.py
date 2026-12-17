@@ -147,3 +147,57 @@ def test_windows_user_install_starts_in_an_unrelated_directory(tmp_path):
                 assert not names.intersection({"initialize_history", "create_memory", "projection_snapshot"})
                 return health["runtime"]["instance_id"]
     assert anyio.run(probe) != anyio.run(probe)
+
+
+@pytest.mark.parametrize("scenario", ["upgrade", "missing", "changed", "explicit", "none"])
+def test_upgrade_keeps_managed_profile_or_stops(tmp_path, installer, monkeypatch, scenario):
+    import sys
+    codex = tmp_path / "codex"
+    monkeypatch.setenv("CODEX_HOME", str(codex))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    config = codex / "config.toml"
+    old = tmp_path / "shared 中文.toml"
+    old.write_text('[study]\nbackend="semantic"\n[permissions]\ncapabilities=["read","write"]\n', encoding="utf8")
+    new = tmp_path / "new.toml"
+    new.write_text('[permissions]\ncapabilities=["read"]\n', encoding="utf8")
+    installer.register_codex(config, installer.launch(tmp_path / "previous", old))
+    original = config.read_bytes()
+    seen = []
+    def prepare(home, uv, version, *, semantic):
+        seen.append(semantic)
+        if scenario == "changed":
+            config.write_bytes(original + b"# concurrent change\n")
+        return tmp_path / "updated"
+    monkeypatch.setattr(installer, "prepare_runtime", prepare)
+    flags = {"explicit": ["--profile", str(new)], "none": ["--host", "none"]}
+    monkeypatch.setattr(sys, "argv", ["install_user.py", *flags.get(scenario, [])])
+    if scenario == "missing":
+        old.unlink()
+        with pytest.raises((ValueError, OSError)):
+            installer.main()
+        assert config.read_bytes() == original and not seen and not old.exists()
+    elif scenario == "changed":
+        with pytest.raises(ValueError):
+            installer.main()
+        assert config.read_bytes() == original + b"# concurrent change\n"
+    elif scenario == "none":
+        installer.main()
+        assert config.read_bytes() == original and seen == [False]
+    else:
+        installer.main()
+        entry = tomllib.loads(config.read_text("utf8"))["mcp_servers"]["cognivault"]
+        assert entry["args"][-2:] == [(new if scenario == "explicit" else old).as_posix(), "--read-only"]
+        assert seen == [scenario == "upgrade"]
+
+
+def test_ready_runtime_with_same_version_but_wrong_code_is_not_selected(tmp_path, installer, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(installer, "_windows_path_limit", lambda: None)
+    def wrong_code(cmd, **kwargs):
+        return SimpleNamespace(stdout=json.dumps({"package_version": "0.10.1",
+            "startup_source_sha256": "b"*64, "startup_code_sha256": "c"*64}))
+    monkeypatch.setattr(installer.subprocess, "run", wrong_code)
+    with pytest.raises(ValueError, match="代码"):
+        installer.prepare_runtime(tmp_path, "uv", "0.10.1")
+    assert not list(tmp_path.rglob("cognivault.ready"))

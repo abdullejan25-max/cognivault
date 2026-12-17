@@ -14,7 +14,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 import install_user
-from cognivault.runtime_identity import source_fingerprint
+from cognivault.runtime_identity import code_fingerprint, source_fingerprint
 
 
 def isolated_env(home):
@@ -139,7 +139,8 @@ async def probe(entry, cwd, env, timeout, version):
                 if result.isError or not blank_health(health, version):
                     raise ValueError("unexpected health")
                 return {"status": "PASS", "package_version": version, "read_only_tools": len(names),
-                        "startup_source_sha256": health["runtime"]["startup_source_sha256"]}
+                        "startup_source_sha256": health["runtime"]["startup_source_sha256"],
+                        "startup_code_sha256": health["runtime"].get("startup_code_sha256")}
 
 
 def main():
@@ -168,9 +169,11 @@ def main():
     }
     version = tomllib.loads((install_user.PROJECT / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
     expected = source_fingerprint(install_user.PROJECT / "src/cognivault")
-    if not expected:
+    expected_code = code_fingerprint(install_user.PROJECT / "src/cognivault")
+    if not expected or not expected_code:
         parser.error("cannot verify the current project's Python sources")
-    report = {"expected_source_sha256": expected, "native": {}, "sdk": {},
+    report = {"expected_source_sha256": expected, "expected_code_sha256": expected_code,
+              "native": {}, "sdk": {},
               "desktop": "NOT_TESTED", "agent": "NOT_TESTED"}
     for host, (check, command) in commands.items():
         with tempfile.TemporaryDirectory(prefix="cv-host-") as tmp:
@@ -182,6 +185,8 @@ def main():
                 sdk = anyio.run(probe, entry, cwd, env, opts.timeout, version)
                 if sdk["startup_source_sha256"] != expected:
                     sdk.update(status="FAIL", reason="installed Python sources differ from checkout")
+                elif sdk.get("startup_code_sha256") != expected_code:
+                    sdk.update(status="FAIL", reason="runtime code or workflow mismatch")
             except Exception as exc:
                 sdk = {"status": "FAIL", "reason": type(exc).__name__}
             report["sdk"][host] = sdk

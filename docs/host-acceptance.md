@@ -20,7 +20,7 @@ WorkBuddy 项使用安装包随附的 CodeBuddy 命令行脚本，需要 PATH �
 
 ## 如何读报告
 
-脚本从当前工作树的 `src/cognivault` 计算 `expected_source_sha256`。任何一份配置启动的 Python 源码指纹与它不一致，该项 SDK 检查都会失败，即使包版本相同。检查以源码字节为准，跨平台换行差异也会造成不同。模型、依赖和工作流文档不在这个指纹的覆盖范围内。
+脚本从当前工作树的 `src/cognivault` 计算 `expected_source_sha256`。任何一份配置启动的 Python 源码指纹与它不一致，该项 SDK 检查都会失败，即使包版本相同。检查以源码字节为准，跨平台换行差异也会造成不同。从 v0.14.0 开始，脚本还要求 `startup_code_sha256` 与 `expected_code_sha256` 匹配，用于核对 Python、两份工作流和 Harness 运行文件。模型和依赖不在检查范围内。需要兼容换行差异的日常版本核对见[离线比对](installation.md#离线比对)。
 
 | JSON 字段 | 通过时实际观察到的结果 |
 | --- | --- |

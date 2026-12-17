@@ -5,8 +5,20 @@ explicit, reported caller review with a note and currently accessible sources.
 """
 from datetime import datetime, timezone
 from .contracts import GatewayError
-from .memory_contracts import validate_assessment, validate_references, validate_target_guard
+from .memory_contracts import EVIDENCE_ID, normalized, validate_assessment, validate_references, validate_target_guard
 from .provenance import ReportedIdentity
+
+
+PRACTICE_PREDICATE = "cognivault.practice.v1"
+
+
+def _is_practice_slot(slot):
+    subject, predicate = slot.get("subject"), slot.get("predicate")
+    if type(subject) is not str or type(predicate) is not str or len(subject) > 200 or len(predicate) > 120:
+        return False
+    subject = normalized(subject)
+    return (normalized(predicate) == PRACTICE_PREDICATE and subject.startswith("wrong-answer://")
+            and EVIDENCE_ID.fullmatch(subject) is not None)
 
 
 def resolve_sources(gateway, refs):
@@ -64,6 +76,10 @@ def execute(gateway, operation, arguments):
     if operation in {"revise", "retire"}:
         args["target_guard"] = validate_target_guard(args.get("target_guard"))
     if write:
+        # The generic Memory API must not append, forge or retire practice events.
+        # Reserve only the exact source/predicate pair, not ordinary request keys.
+        if _is_practice_slot(args if operation == "create" else args["target_guard"]):
+            raise GatewayError("INVALID_ARGUMENT", "Use the practice operation for practice records")
         status = args.get("epistemic_status", "unverified")
         note = args.get("verification_note")
         validate_assessment(status, note)

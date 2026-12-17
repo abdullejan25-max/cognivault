@@ -1,5 +1,11 @@
 # Proactive personal evidence workflow
 
+If the question calls for comparing textbooks, original documents or wrong
+answers, use `search_learning` when available. Request only relevant domains.
+Inspect original sources before relying on a candidate. Missing or partial
+results cannot establish absence. Follow `study-workflow://wrong-answer` for
+analysis or review. Do not write records in this read-only workflow.
+
 Agent thinks; Gateway executes. Apply this workflow to personal history, stable
 facts, goals and learning questions without requiring the user to name CogniVault.
 

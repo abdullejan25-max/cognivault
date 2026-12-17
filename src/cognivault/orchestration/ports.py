@@ -14,6 +14,12 @@ class GatewayPort(Protocol):
 # Other single-field SDK records (item/page/analysis/candidate) must stay intact.
 _MCP_UNWRAP = {'get_wrong_answer_bundle': 'bundle'}
 _MCP_RESULT_SHAPES = {
+    'search_learning': {'status': str, 'domains': dict, 'candidates': list, 'answer_generated': bool},
+    'get_practice': {'source_id': str, 'topics': list, 'attempts': list, 'version': int,
+                     'analysis_version': int, 'has_more': bool},
+    'record_practice': {'source_id': str, 'attempt': dict, 'version': int, 'reused': bool},
+    'plan_review': {'as_of': str, 'items': list, 'topics': list, 'queue': list, 'due_count': int,
+                    'has_more': bool, 'partial': bool, 'week': dict, 'handoff': dict},
     'get_wrong_answer_bundle': {'source':dict, 'analyses':list, 'total':int, 'has_more':bool},
     'save_wrong_answer_analysis': {'analysis':dict},
     'fetch_history_item': {'item':dict},

@@ -163,7 +163,7 @@ async def _ephemeral_probe(send, cwd, version, expected, valid_health, source_id
     return names, await _checked_calls(call, version, expected, valid_health, source_id)
 
 
-async def _discover(codex, cwd, env, *, health=None):
+async def _discover(codex, cwd, env, *, health=None, probe=None):
     process = await asyncio.create_subprocess_exec(
         codex, "app-server", cwd=cwd, env=env,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -190,6 +190,8 @@ async def _discover(codex, cwd, env, *, health=None):
         async with asyncio.timeout(120):
             await send("initialize", {"clientInfo": {"name": "cv_acceptance", "version": "1.0"}}, 1)
             await send("initialized", {})
+            if probe is not None:
+                return await probe(send)
             if health is not None:
                 return await _ephemeral_probe(send, cwd, *health)
             return await _tool_names(send, 2)

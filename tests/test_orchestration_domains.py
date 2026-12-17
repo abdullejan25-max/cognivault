@@ -253,6 +253,10 @@ def test_every_allowed_operation_has_identical_sdk_and_real_mcp_result_shape(tmp
     document_uri, wrong_id = 'document://sha256/'+'4'*64, 'wrong-answer://sha256/'+'5'*64
     candidate_id = 'candidate:'+'6'*32
     cases = {
+        'search_learning': ({'query':'sum'}, {'status':'NO_EVIDENCE','domains':{},'candidates':[], 'answer_generated':False}),
+        'plan_review': ({'source_ids':[wrong_id], 'as_of':'2025-02-01'}, {'as_of':'2025-02-01','items':[],'topics':[],'queue':[],'due_count':0,'has_more':False,'partial':False,'week':{},'handoff':{}}),
+        'get_practice': ({'source_id':wrong_id}, {'source_id':wrong_id,'topics':[],'attempts':[],'version':0,'analysis_version':0,'has_more':False}),
+        'record_practice': ({'source_id':wrong_id,'date':'2025-02-01','outcome':'assisted','expected_version':0,'idempotency_key':'synthetic'}, {'source_id':wrong_id,'attempt':{},'version':1,'reused':False}),
         'get_wrong_answer_bundle': ({'source_id':wrong_id}, {'source':{'source_id':wrong_id}, 'analyses':[], 'total':0, 'has_more':False}),
         'save_wrong_answer_analysis': ({'source_id':wrong_id, 'analysis':analysis(), 'source_refs':[document_uri], 'study_relations':[], 'idempotency_key':'synthetic-transport'}, {'analysis':{'source_id':wrong_id, 'version':1}}),
         'fetch_history_item': ({'item_id':history_id}, {'item':{'item_id':history_id}}),

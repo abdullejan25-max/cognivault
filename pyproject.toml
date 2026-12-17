@@ -1,6 +1,6 @@
 [project]
 name = "cognivault"
-version = "0.10.0"
+version = "0.14.0"
 description = "A local-first learning and memory layer for AI agents."
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -25,7 +25,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build]
 # Local agent plans and evidence are not distribution content.
-exclude = ["/.superpowers"]
+exclude = ["/.superpowers", "/var", "**/var/**"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cognivault", "src/chatgpt_study_system"]

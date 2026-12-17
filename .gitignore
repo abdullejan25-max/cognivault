@@ -120,6 +120,8 @@ backup/
 **/*.jpg
 **/*.jpeg
 **/*.png
+!/docs/assets/cognivault-icon.png
+!/docs/assets/cognivault-logo.png
 **/*.webp
 **/*.heic
 **/*.tif

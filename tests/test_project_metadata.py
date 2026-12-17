@@ -32,6 +32,15 @@ def test_sdist_excludes_local_agent_work_and_private_runtime(tmp_path: Path) -> 
     (checkout / "config.local.toml").write_text("# Invented private config marker\n", encoding="utf-8")
     runtime = checkout / "var"
     runtime.mkdir()
+    vendor = runtime / "vendor"
+    vendor.mkdir()
+    (vendor / ".gitignore").write_text("!.env.example\n", encoding="utf8")
+    (vendor / ".env.example").write_text("synthetic example", encoding="utf8")
+    assets = checkout / "docs/assets"
+    assets.mkdir(parents=True)
+    (assets / "cognivault-icon.png").write_bytes(b"project icon")
+    (assets / "cognivault-logo.png").write_bytes(b"project logo")
+    (assets / "private.png").write_bytes(b"synthetic private image")
     (runtime / "synthetic.db").write_bytes(b"invented runtime marker")
     output = tmp_path / "dist"
 
@@ -46,12 +55,14 @@ def test_sdist_excludes_local_agent_work_and_private_runtime(tmp_path: Path) -> 
     assert f"cognivault-{version}/src/cognivault/__init__.py" in names
     assert not any("/.superpowers/" in name for name in names)
     assert not any("/var/" in name or name.endswith("/config.local.toml") for name in names)
+    assert sum(name.endswith(".png") for name in names) == 2
+    assert not any(name.endswith("private.png") for name in names)
 
 
 def test_cognivault_distribution_preserves_release_and_domain_cli() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["name"] == "cognivault"
-    assert project["version"] == "0.10.0"
+    assert project["version"] == "0.14.0"
     assert project["description"] == "A local-first learning and memory layer for AI agents."
     assert project["scripts"]["study-migrate"] == "cognivault.migration.cli:main"
 

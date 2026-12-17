@@ -1,5 +1,28 @@
 # 安装 CogniVault
 
+## 升级与版本核对（v0.14.0）
+
+先确认 Codex 打开的是哪个项目。下载源码、更新 Git 分支、升级用户版和重启已打开的服务是四个独立操作。
+
+- **项目版**使用当前项目目录下的源码。请在准备长期使用的新版目录运行 `install.cmd`，再从该目录新建会话。打开另一个仍有项目级注册的旧目录，仍可能启动旧代码。安装器不会覆盖其他目录的注册。
+- **用户版**从要升级到的源码目录运行 `install-user.cmd`。安装器会保留它管理的 Codex 注册中上次选定的配置文件和只读限制。显式传入 `-ProfilePath` 可以更换配置。原文件丢失、安装期间客户端配置变化或代码检查失败时停止切换。使用 `-HostName none` 时不读取既有 Codex 注册来选择配置。
+- 安装不会中断原会话。请在目标客户端新建会话并调用 `cognivault.health_report`。检查实际读到的版本和数据源状态。即使版本相同，不同会话也可能使用不同资料配置。
+
+### 离线比对
+
+用当前客户端已返回的健康报告作为输入。只需保留 `ok` 与 `runtime` 两个字段。以下示例假设已在本机将这两个字段保存到被 Git 忽略的 `var/health.json`。在目标新版源码目录运行，使用 Python 3.11 或更高版本。
+
+```powershell
+Get-Content -Raw var/health.json | python -I scripts/check_runtime.py
+Get-Content -Raw var/health.json | python -I scripts/check_runtime.py --project "C:/path/to/opened-project"
+```
+
+- `MATCH`（退出码 0）表示报告中的包版本与运行代码指纹均匹配本地目标。比对涵盖 Python 源码、两份工作流和 Harness 运行文件，兼容 LF 与 CRLF 换行。该结果无法证明数据源相同或客户端已加载最新公开发行版。
+- `VERSION_MISMATCH` 或 `CODE_MISMATCH`（退出码 1）表示包版本或代码不同。先检查打开的目录、客户端注册和旧会话，再决定是否重装。
+- `UNVERIFIED`（退出码 2）表示报告缺失、格式异常或旧版本缺少新指纹。工具不会把配置中的 `gateway_version` 当成安装版本。
+
+可选参数 `--project` 用于查找仍在启动旧源码的项目。工具只检查指定目录下受支持的 Codex 启动配置、项目元数据和包源码，不执行其中的命令，也不打开个人资料配置。`PROJECT_MATCHES_RUNNING_PYTHON` 表示 Python 字节指纹与该目录相同，`project_version` 来自该目录的项目元数据。这条线索不能独立证明进程从哪个路径启动，也不能把旧报告改判为新版通过。
+
 ## 跨目录使用
 
 双击 `install-user.cmd`，或从源码目录用 PowerShell 7 执行以下命令。它安装独立的用户版，并在当前用户的 Codex 中注册只读服务。新会话可能在任何工作目录使用该服务。

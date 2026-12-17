@@ -143,16 +143,17 @@ def test_sdk_rejects_nonblank_or_stale_health(lab, field, value):
 
 
 def test_cli_rejects_stale_build_with_same_version(lab, monkeypatch, capsys):
-    from cognivault.runtime_identity import source_fingerprint
+    from cognivault.runtime_identity import code_fingerprint, source_fingerprint
 
     expected = source_fingerprint(lab.install_user.PROJECT / "src/cognivault")
     assert expected and expected != "0" * 64
+    portable = code_fingerprint(lab.install_user.PROJECT / "src/cognivault")
     observed = iter((expected, "0" * 64, expected))
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--python", sys.executable])
     monkeypatch.setattr(lab.shutil, "which", lambda name: None)
     monkeypatch.setattr(lab, "native", lambda *args: {"status": "PASS"})
     monkeypatch.setattr(lab.anyio, "run", lambda *args: {
-        "status": "PASS", "package_version": "0.9.1", "startup_source_sha256": next(observed)})
+        "status": "PASS", "startup_code_sha256": portable, "startup_source_sha256": next(observed)})
     assert lab.main() == 1
     report = json.loads(capsys.readouterr().out)
     assert report["expected_source_sha256"] == expected
@@ -178,3 +179,20 @@ def test_installed_runtime_without_native_clients(lab, tmp_path):
         assert sdk["status"] == "PASS" and sdk["read_only_tools"] > 0
         assert len(sdk["startup_source_sha256"]) == 64
     assert str(tmp_path) not in done.stdout.decode("utf8")
+
+
+def test_cli_requires_workflow_and_harness_match_even_when_python_matches(lab, monkeypatch, capsys):
+    from cognivault.runtime_identity import code_fingerprint, source_fingerprint
+
+    source = lab.install_user.PROJECT / "src/cognivault"
+    exact, portable = source_fingerprint(source), code_fingerprint(source)
+    assert exact and portable
+    observed = iter([portable, "0" * 64, None])
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--python", sys.executable])
+    monkeypatch.setattr(lab.shutil, "which", lambda name: None)
+    monkeypatch.setattr(lab, "native", lambda *args: {"status": "PASS"})
+    monkeypatch.setattr(lab.anyio, "run", lambda *args: {
+        "status": "PASS", "startup_source_sha256": exact, "startup_code_sha256": next(observed)})
+    assert lab.main() == 1
+    report = json.loads(capsys.readouterr().out)
+    assert [row["status"] for row in report["sdk"].values()] == ["PASS", "FAIL", "FAIL"]

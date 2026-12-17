@@ -46,9 +46,8 @@ def atomic(path, content, *, previous=None):
         temp.unlink(missing_ok=True)
 
 
-def register_codex(path, launcher):
-    """Only replace our unchanged section. Never rewrite users' TOML from a dict."""
-    original = path.read_bytes() if path.exists() else b""
+def _registration(original):
+    """Validate ownership before consulting or replacing a managed entry."""
     text = original.decode("utf-8")
     config = tomllib.loads(text)
     servers = config.get("mcp_servers", {})
@@ -64,7 +63,25 @@ def register_codex(path, launcher):
         text = text[:match.start()] + text[match.end():]
     elif "cognivault" in servers or BEGIN in text or END in text:
         raise ValueError("已有自定义 CogniVault 配置，未覆盖。")
-    expected = dict(servers)
+    return text, config, servers.get("cognivault")
+
+
+def _managed_profile(entry):
+    args = entry.get("args")
+    if isinstance(args, list) and len(args) == 8 and isinstance(args[-2], str):
+        profile = Path(args[-2])
+        if profile.is_absolute() and args == launch(Path("python"), profile)["args"]:
+            return profile
+    raise ValueError("无法确认原有只读配置，未切换接入。")
+
+
+def register_codex(path, launcher, *, snapshot=None):
+    """Only replace our unchanged section. Never rewrite users' TOML from a dict."""
+    original = path.read_bytes() if path.exists() else b""
+    if snapshot is not None and original != snapshot:
+        raise ValueError("安装期间客户端配置已变化，请重新运行。")
+    text, config, _ = _registration(original)
+    expected = dict(config.get("mcp_servers", {}))
     expected.pop("cognivault", None)
     if launcher:
         entry = {**launcher, "enabled": True, "required": False, "startup_timeout_sec": 120,
@@ -156,16 +173,24 @@ def prepare_runtime(home, uv, version, *, semantic=False):
     # The first import can populate many bytecode caches on Windows. Complete
     # it before registering a host, which has a much shorter startup budget.
     try:
-        subprocess.run([str(python), "-I", "-X", "utf8", "-c",
-                        "import sys; from importlib.metadata import version; "
-                        "from cognivault.transports.mcp_stdio import create_mcp_server; "
-                        "from cognivault.runtime_identity import startup_identity; "
-                        "assert startup_identity()['startup_source_sha256']; "
-                        "assert version('cognivault') == sys.argv[1]"
-                        + ("; import numpy, onnxruntime, tokenizers" if semantic else ""), version],
-                       check=True, cwd=home, timeout=240)
+        probe = subprocess.run([
+            str(python), "-I", "-X", "utf8", "-c",
+            "import json; from cognivault.transports.mcp_stdio import create_mcp_server; "
+            "from cognivault.runtime_identity import startup_identity; "
+            + ("import numpy, onnxruntime, tokenizers; " if semantic else "")
+            + "print(json.dumps(startup_identity()))"],
+            check=True, cwd=home, timeout=240, stdout=subprocess.PIPE, encoding="utf8")
     except subprocess.TimeoutExpired:
         raise ValueError("运行环境首次启动自检超时，未切换客户端注册。请在系统负载降低后重试。") from None
+    # Compare with the source selected by the installer, not the installed interpreter.
+    import runpy
+    expected = runpy.run_path(str(PROJECT / "src/cognivault/runtime_identity.py"))
+    code = expected["startup_identity"]()["startup_code_sha256"]
+    observed = json.loads(probe.stdout)
+    if (not code or not isinstance(observed, dict)
+            or observed.get("package_version") != version
+            or observed.get("startup_code_sha256") != code):
+        raise ValueError("安装包版本或运行代码与源码不一致，未切换客户端注册。")
     if build_id(semantic=semantic) != key:
         raise ValueError("安装期间源码发生变化，请重新运行。")
     if not marker.is_file():
@@ -192,17 +217,24 @@ def main():
     home = base / "CogniVault" / "user"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     version = tomllib.loads((PROJECT / "pyproject.toml").read_text(encoding="utf8"))["project"]["version"]
-    profile = resolve_profile(home, opt.profile, version)
+    snapshot = None
+    requested = opt.profile
+    if opt.host == "codex":
+        snapshot = codex.read_bytes() if codex.exists() else b""
+        _, _, entry = _registration(snapshot)
+        if entry is not None and requested is None:
+            requested = _managed_profile(entry)
+    profile = resolve_profile(home, requested, version)
     with profile.open("rb") as stream:
         use_semantic = opt.semantic or tomllib.load(stream).get("study", {}).get("backend") == "semantic"
     python = prepare_runtime(home, opt.uv, version, semantic=use_semantic)
     entry = launch(python, profile)
     if opt.host == "codex":
-        register_codex(codex, entry)
+        register_codex(codex, entry, snapshot=snapshot)
         print("Codex 用户级只读接入已配置。请在新会话调用 health_report 核验实际版本。")
     export_hosts(home, entry)
     print(f"CogniVault {version} 已安装。Hermes 与 WorkBuddy 接入片段位于 {home}")
-    if not opt.profile:
+    if requested is None:
         print("使用独立 profile.toml，首次安装默认未连接个人资料。")
 
 

@@ -73,6 +73,23 @@ def search_legacy_sources(gateway: Gateway, arguments: dict) -> dict:
     return gateway.search_legacy_sources(**arguments)
 
 
+def search_learning(gateway: Gateway, arguments: dict) -> dict:
+    if "domains" in arguments and arguments["domains"] is None:
+        raise GatewayError("INVALID_ARGUMENT", "Invalid learning scope")
+    return gateway.search_learning(**arguments)
+
+
+def has_practice(gateway: Gateway) -> bool:
+    return (getattr(gateway, "memory_store", None) is not None
+            and getattr(gateway, "document_store", None) is not None)
+
+
+def record_practice(gateway: Gateway, arguments: dict) -> dict:
+    if "provenance" in arguments and arguments["provenance"] is None:
+        raise GatewayError("INVALID_ARGUMENT", "Invalid provenance")
+    return gateway.record_practice(**arguments)
+
+
 def search_documents(gateway: Gateway, arguments: dict) -> dict:
     # Explicit JSON null must not broaden the search by becoming an omitted scope.
     if any(field in arguments and arguments[field] is None for field in ("source_ids", "page_range")):
