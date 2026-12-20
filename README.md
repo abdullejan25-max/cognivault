@@ -7,43 +7,56 @@
 
 <h1 align="center">CogniVault</h1>
 
+<p align="center"><strong>本地优先的个人知识库与长期记忆系统</strong></p>
+
 <p align="center">
   <a href="https://github.com/abdullejan25-max/cognivault/releases/latest">下载最新版</a> ·
-  <a href="docs/installation.md">安装与接入</a> ·
-  <a href="docs/learning-review.md">错题复习</a> ·
-  <a href="docs/privacy-boundary.md">资料与隐私</a>
+  <a href="docs/installation.md">安装指南</a> ·
+  <a href="docs/architecture.md">系统架构</a> ·
+  <a href="docs/privacy-boundary.md">数据与隐私</a>
 </p>
 
-> 帮我找找上次那道传送带的题。就是我把摩擦力方向画反的那道。先别给我看答案，我想再做一遍。
+CogniVault 将个人学习资料与 AI 客户端分离。教材、笔记、错题和长期记忆保存在本地，Codex、Hermes、WorkBuddy 等客户端通过模型上下文协议（MCP）按权限访问。更换助手时，已有的资料和复习进度可以继续使用，无需迁移整段对话。
 
-CogniVault 是放在自己电脑上的学习资料库。记不清是哪张卷子、第几题了？可以让 AI 助手用“传送带”这个词[查一查教材、讲义和错题](docs/learning-search.md)，对照原图找回那道题。
+CogniVault 分别保存**原始资料、分析版本与练习记录**。对于来自试卷的错题，可以回到原页核对题意，也可以对照历次解析和作答结果。复习计划依据实际登记的练习生成，修订解析不会改变练习次数。
 
-做完再翻开课本，看看“相对运动”那一段是怎么写的。如果这次看了提示才做出来，也可以如实记一笔。练习记录和解析分开保存，改两次解析，仍然只算练了一次。
+## 核心能力
 
-换个助手复习时，把[这组题的清单](docs/learning-review.md#换个助手接着练)交给它。只要它能读取同一份错题和练习记录，就能查到上次做到哪儿了。
+**[统一检索与原文核对](docs/learning-search.md)**
 
-## 第一次用
+一次查询可覆盖教材、笔记、PDF 文档与错题。检索结果保留来源标识，支持回读原文、定位文档页码和核对引文。部分资料无法读取时，结果会标明缺失的范围。
 
-你需要一个支持 MCP 的 AI 客户端。MCP 是助手调用本机工具的协议。下面以 Windows 上的 [Codex](docs/codex-host-setup.md) 为例。
+**[长期记忆与历史对话](docs/memory-mvp.md)**
 
-1. 在[下载页](https://github.com/abdullejan25-max/cognivault/releases/latest)选择 **Source code (zip)**，解压到准备长期保留的目录，双击 `install.cmd`。
-2. 用 Codex 打开这个目录，确认信任项目。新建会话后发送“请调用 cognivault 的 health_report，告诉我运行版本和已接入的资料。”
-3. 首次安装默认只读，还没有接入资料。可以先用[一条虚构的笔记试搜](docs/installation.md#试搜一条笔记)，再[接入自己的资料](docs/installation.md#接入自己的资料)。
+[导入的对话](docs/history-source-ingestion.md)保留原始来源，长期记忆单独记录依据、修订和失效历史。两者均按需启用，学习资料的统一检索不包含私人对话或记忆。
 
-只查错题，接入错题库就够了。要看复习计划，还需要启用保存练习记录的本地存储（Memory）。登记结果需要你的确认和服务的读写权限。
+**[错题复习与进度交接](docs/learning-review.md)**
 
-[跨目录只读安装](docs/installation.md#跨目录使用) · [手动安装](docs/installation.md#手动安装) · [Hermes](docs/hermes-host-setup.md) · [WorkBuddy](docs/workbuddy-host-setup.md) · [其他客户端](docs/installation.md#其他客户端与自动化)
+根据所选题目的练习记录安排复测，按知识点汇总近期表现。接入同一份错题库和记忆库的客户端可按题号重新读取进度。[交接清单](docs/learning-review.md#换个助手接着练)只包含题号、日期和题数上限。
 
-## 谁能看到这些资料？
+## 快速接入
 
-你选择接入哪些本地资料、允许助手做什么。统一检索不查聊天记录或长期记忆。需要找以前的对话，可以另行[导入历史记录](docs/history-source-ingestion.md)。希望长期记住的内容也可以[单独保存](docs/memory-mvp.md)。
+Windows 用户可下载[源码压缩包](https://github.com/abdullejan25-max/cognivault/releases/latest)（`Source code (zip)`），解压后按使用范围选择安装方式。
 
-如果助手使用云端模型，返回给它的题干、图片或原文片段也可能发给模型服务商。即使是只读连接也能返回原文，使用前请确认[哪些会话可以读取资料](docs/privacy-boundary.md)。
+| 安装方式 | 适用范围 |
+| --- | --- |
+| [项目级安装](docs/installation.md#项目版) · `install.cmd` | 仅在当前 Codex 项目中启用。默认只读，可按需配置导入与写入权限 |
+| [用户级安装](docs/installation.md#跨目录使用) · `install-user.cmd` | 在当前用户的 Codex 中跨目录使用，连接限定为只读 |
+
+首次安装默认不接入个人资料。项目级安装需要在 Codex 中打开并信任项目目录。新建会话后，调用 `health_report` 核对运行版本，再[配置资料来源与权限](docs/installation.md#接入自己的资料)。保存练习结果需要用户确认、读写权限和已初始化的记忆库（Memory）。
+
+[Codex Desktop](docs/codex-host-setup.md) · [Hermes](docs/hermes-host-setup.md) · [WorkBuddy](docs/workbuddy-host-setup.md) · [其他 MCP 客户端](docs/installation.md#其他客户端与自动化) · [手动安装](docs/installation.md#手动安装)
+
+## 数据与隐私
+
+资料存放在用户指定的本地目录。CogniVault 在本机执行检索和权限检查，AI 客户端负责理解问题和生成回答。使用云端模型时，客户端可能将检索到的原文、图片和学习记录发送给模型服务商。只读连接同样可以返回这些内容。
+
+[访问范围与授权](docs/privacy-boundary.md) · [备份与恢复](docs/p13-recovery.md)
 
 <a id="upgrade-from-the-former-distribution"></a>
 
-## 更多说明
+## 项目文档
 
-- [升级与版本核对](docs/installation.md#升级与版本核对) · [从旧包升级](docs/installation.md#从旧包升级) · [变更记录](CHANGELOG.md)
-- [功能与限制](docs/current-state.md) · [架构](docs/architecture.md) · [备份与恢复](docs/p13-recovery.md) · [自动化测试](https://github.com/abdullejan25-max/cognivault/actions/workflows/ci.yml?query=branch%3Amain)
-- [Apache-2.0 许可证](LICENSE) · [可选组件许可说明](docs/license-audit.md)
+[功能与限制](docs/current-state.md) · [版本变更](CHANGELOG.md) · [升级指南](docs/installation.md#升级与版本核对) · [旧包迁移](docs/installation.md#从旧包升级) · [持续集成](https://github.com/abdullejan25-max/cognivault/actions/workflows/ci.yml?query=branch%3Amain)
+
+项目采用 [Apache-2.0](LICENSE) 许可证。可选组件的许可条件见[依赖说明](docs/license-audit.md)。
