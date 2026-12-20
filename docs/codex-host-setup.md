@@ -1,36 +1,31 @@
-# Codex Host Setup
+# 连接 Codex Desktop
 
-Windows 新用户可以先双击根目录 `install.cmd`，自动准备运行环境、默认只读 profile 与本机 Codex MCP 配置，之后打开并信任项目、启动新会话。详见[安装说明](installation.md)。安装器调用本页的同一个 helper，并传入 uv 的绝对路径，以免客户端尚未继承新的 PATH。无参数 helper 的原有用法继续支持。
+第一次用 Windows 项目版，请按[安装说明](installation.md#项目版)双击 `install.cmd`。经常切换项目且只需查阅时，可以选择[用户级只读安装](installation.md#跨目录使用)。下面说明项目版的配置和排查方法。
 
-v0.9.0 候选的实际修复记录见 [Desktop MCP 报告](v0.9.0-desktop-mcp.md)：配置存在、进程可启动、当前 Host 有工具、工具调用和业务回读是不同门槛。已运行会话若仍对已知 URI 返回 unknown MCP server，应保留该回执并在可信项目重新加载 Host；不能把 SDK/CLI 结果替代当前 Desktop。升级保留私人后端路径和能力，改配置前备份；合成验收使用独立 alias/隔离目录，不能将测试写入生产注册。
+## 两个配置文件分别管什么
 
-Codex Desktop loads project-scoped `.codex/` configuration only after the project is trusted. The project keeps a portable template at `.codex/config.example.toml`; a one-time setup generates the machine-local `.codex/config.toml` that Desktop reads. The generated file is ignored by Git because its `cwd`, `uv --project`, `PYTHONPATH`, and Gateway config paths point to this checkout. Codex supports `env` for stdio servers; the generated `PYTHONPATH` points directly at this checkout's `src` so module discovery does not depend on the Host resolving `cwd = "."` or a locale-sensitive editable-install path.
+| 文件 | 用途 |
+| --- | --- |
+| 项目根目录的 `config.local.toml` | Gateway 的资料位置和权限。首次安装默认只读，尚未接入个人资料 |
+| 项目下的 `.codex/config.toml` | Codex 启动本地服务所需的命令、工作目录和绝对路径。注册名为 `cognivault` |
 
-The root `config.local.toml` is separate: it configures the Gateway's private Study, QMD, History, and Asset locations. Neither setup file belongs in a public commit. The setup script never chooses a personal data directory or migrates data. The current generated registration is `[mcp_servers.cognivault]`, launching `python -m cognivault.transports.mcp_stdio`.
+两个文件都被 Git 忽略。复制源码、克隆仓库或新建工作树时，它们不会跟过来。在准备使用的目录重新运行安装器。如果改用手动方式，请按[手动安装](installation.md#手动安装)生成配置。
 
-## Upgrade an existing installation
+## 确认当前会话已连接
 
-Use a fresh environment, or uninstall `chatgpt-study-system-v2` before installing `cognivault`, following the [README upgrade sequence](../README.md#upgrade-from-the-former-distribution). The old and new distributions overlap at the deprecated stdio shim and `study-migrate` launcher; uninstalling the old package after installing the new one deletes those files. An old regular package may also shadow the new editable shim.
+1. 在 Codex Desktop 打开安装目录，确认信任该项目，创建新会话。安装器不会自动授予信任。
+2. 在新会话要求调用 `cognivault` 的 `health_report`，检查 `runtime.package_version`。如果与预期不同，先[比对运行代码](installation.md#离线比对)。
+3. 选择一条已知资料试搜并回读原文。没有资料时可先用[虚构笔记](installation.md#试搜一条笔记)试验。处理错题时，若列出资源失败，可直接读取 `study-workflow://wrong-answer`。
 
-After installing the canonical package, rerun `python .codex/setup_mcp.py`. The helper replaces only exact recognized configurations it generated under the old `study_system` registration, including the supported earlier launcher forms and moved checkout paths. It removes the old registration in the same atomic config replacement. It preserves and refuses unknown user edits, extra servers, and configs containing both old and new Gateway registrations. For a custom config, manually change the registration to `cognivault` and module to `cognivault.transports.mcp_stdio`, preserving backend profiles, capabilities, and unrelated servers. Do not create a second registration for the same Gateway.
+看到 `unknown MCP server` 时先核对项目路径、信任状态和实际会话。如果终端能启动服务而桌面会话找不到工具，请检查客户端加载的配置和进程，保留错误信息。一次命令行测试只能证明那次调用的结果。
 
-## One-time setup
+## 手动维护项目配置
 
-1. Install Python 3.11 or newer and `uv`. Ensure `uv` is on the `PATH` inherited by Codex Desktop. If you changed `PATH` after opening Desktop, restart Desktop so its MCP process inherits the updated environment.
-2. If it does not already exist, copy the root `config.example.toml` to `config.local.toml`. Edit only that ignored local file to configure the intended private Study/QMD locations and any History or Asset capabilities you explicitly want. The example is read-only by default and contains placeholders; setup does not enable private writes for you.
-3. From the repository root, run `uv sync --project . --no-editable` to install the locked runtime dependencies as a wheel. This avoids Python 3.11 on Windows decoding a UTF-8 editable `.pth` path with the active legacy code page when the checkout path contains non-ASCII characters. If you plan to run tests, use `uv sync --project . --extra dev --no-editable` instead.
-4. From the repository root, run `python .codex/setup_mcp.py`. The script locates the checkout from its own file path, validates that `config.local.toml` is readable TOML and that `uv` is available, then writes `.codex/config.toml` with explicit local paths. It works when the checkout path contains spaces or non-ASCII characters. Running it again leaves a compatible local configuration unchanged.
-5. Open this exact repository in Codex Desktop and trust it when prompted. Start a new conversation in the repository so Desktop loads its project MCP configuration. The generated launcher uses `uv run --no-sync`, so repeat `uv sync` after changing the checkout or its dependencies.
+- `python .codex/setup_mcp.py` 要求已有可读取的本地 TOML 文件并能找到 uv。它按[模板](../.codex/config.example.toml)生成配置。安装器会额外传入 uv 的绝对路径，让客户端无需等待 PATH 更新。
+- 启动配置使用 `uv run --no-sync` 和指向当前项目 `src` 的 `PYTHONPATH`。更换源码或依赖后重新运行安装器，或运行 `uv sync --locked --project . --no-editable`。开发测试时加上 `--extra dev`，需要的可选组件请一起指定。
+- [从旧包升级](installation.md#从旧包升级)时，生成器只替换能精确识别的旧配置。遇到手工修改、额外服务、旧名和新名并存等情况时会停止。先备份，再手动合并，保留原有数据位置、权限和其他服务。
 
-The setup script refuses to overwrite an unrecognized `.codex/config.toml`; inspect and preserve that file before deciding how to proceed. A compatible canonical configuration stays unchanged; exact recognized old generated configurations are migrated as described above. `required = true` remains enabled: a real MCP startup failure is visible to Desktop instead of silently removing the server. The generated `env` field supplies the checkout's source path.
-
-## Verify
-
-From a trusted project, confirm `cognivault` appears in a newly created Codex Desktop conversation. Call `health_report` first and confirm it reports the configured local service state before attempting any persistent operation. Read the known `study-workflow://wrong-answer` resource directly if resource listing fails. Then, if desired, run the repository's synthetic tests with `uv run --project . --extra dev pytest -q`.
-
-An inline MCP override or a synthetic Host test does not prove that a normal Codex Desktop project session loaded `.codex/config.toml`. A clean-clone release check should begin with the README, configure only disposable/synthetic local paths, run setup and tests, and verify MCP startup plus `health_report` in a new trusted Desktop conversation.
-
-Earlier Desktop PASS results retain their original names in the historical checkpoints. The renamed build needs its own actual Host and existing-data Gateway checks; those are not established by this setup guide.
+[历史 Desktop 调查](v0.9.0-desktop-mcp.md)记录了旧版本客户端的加载行为。以下为隔离验收方法，普通使用无需执行。
 
 ## Isolated Desktop acceptance
 

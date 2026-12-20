@@ -1,6 +1,8 @@
 # 统一检索学习材料
 
-例如，要为“样本一的质量是多少”找依据，可以用“样本一”同时找教材、文档和做过的题。助手选择关键词、阅读原文并判断实验条件。检索过程只返回候选，不生成答案。
+> 帮我查一下“传送带”。先列出做过的题，再看看教材和讲义里是怎么讲的。别把以前的解答贴出来。
+
+助手可以用 `search_learning` 在已接入的资料里查找线索。即使几道题里都有“传送带”，也要看清传送带的方向、滑块的初速度等条件。想找一道题重做时，可以[只查错题](learning-review.md)。还没接入资料的话，先用[一条笔记试搜](installation.md#试搜一条笔记)。
 
 ## 调用
 
@@ -9,7 +11,7 @@
 ```python
 from cognivault.learning_search import search_learning
 
-packet = search_learning(gateway, "样本一", ["study", "documents", "wrong_answers"], limit=2)
+packet = search_learning(gateway, "传送带", ["study", "documents", "wrong_answers"], limit=2)
 for item in packet["candidates"]:
     print(item["domain"], item["source_id"])
 ```
@@ -17,7 +19,7 @@ for item in packet["candidates"]:
 - `query` 最多 200 个字符，不能为空白或包含控制字符。系统去除两端空白后传给各域。
 - `domains` 默认为上面三个来源。可选一个或多个，按需限定范围，各项不可重复。不会查询 History 或 Memory。需要核对历史和记忆时，可另用原有的 `retrieve_evidence` 并明确指定来源。
 - `limit` 为每域上限，默认 3，允许 1 到 5。每域调用一次现有 Gateway 搜索，保留调用方指定的域顺序和域内结果顺序，不跨域比较分数。Study 内部仍可执行已有的有界关键词改写。一次调用最多返回 15 个候选，每个摘录最多 500 个字符。
-- 权限不足会直接返回 `PERMISSION_DENIED`。只需 `read` 能力，无需新数据库、模型或索引。
+- 权限不足会直接返回 `PERMISSION_DENIED`。在已经能单独搜索这些来源的前提下，统一检索只需 `read` 权限，无需额外建索引。
 
 ## 结果与回读
 

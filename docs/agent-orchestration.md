@@ -1,6 +1,8 @@
 # Agent A 管理 Agent B：编排层使用与边界
 
-这是 v0.9.0 候选的、需要宿主应用显式接线的 Python SDK。核心和三域在隔离 Gateway 上验证；受限 Harness 已完成真实 DeepSeek 结构调用，当前 Desktop MCP 生产验收仍未通过。SDK 不自动加载私人运行配置，也未新增 Desktop 可发现的编排工具。最新实际链路与发布判定见 [真实执行器](v0.9.0-real-executor.md) 和 [发布门槛](v0.9.0-release-gates.md)。
+这是供客户端应用调用的 Python 开发库。应用选择执行器并指定可访问的资料，执行器返回候选结果，应用核对后通过 Gateway 保存。安装 CogniVault 不会自动给桌面聊天增加派单工具，也不会替你选择外部模型。
+
+只需在两个客户端之间接着做题时，请看[错题复习](learning-review.md)。编排库的历史测试分别记录在[执行器报告](v0.9.0-real-executor.md)和[三类资料的验收记录](checkpoints/2026-10-26-v090-native-three-domain-closeout.md)中。
 
 ## 组件与调用
 

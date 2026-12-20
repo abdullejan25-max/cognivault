@@ -1,6 +1,109 @@
 # 安装 CogniVault
 
-## 升级与版本核对（v0.14.0）
+在 Windows 上第一次用 Codex 接入，建议选**项目版**。如果已经装过旧版本，先看[升级与版本核对](#升级与版本核对)。
+
+| 使用场景 | 入口 | 生效范围 |
+| --- | --- | --- |
+| 在一个项目中查资料，日后可能想保存错题 | [项目版](#项目版) `install.cmd` | 当前目录的 Codex 项目，默认只读 |
+| 经常切换工作目录，只需查阅 | [用户版](#跨目录使用) `install-user.cmd` | 当前用户的 Codex，启动参数限制为只读 |
+| 使用 Hermes、WorkBuddy 等客户端 | [生成启动参数](#其他客户端与自动化) | 由你选择要接入的客户端 |
+| macOS、Linux 或自己管理 Python 环境 | [手动安装](#手动安装) | 由客户端配置决定 |
+
+## 项目版
+
+1. 从 [GitHub Releases](https://github.com/abdullejan25-max/cognivault/releases/latest) 下载 **Source code (zip)** 并完整解压。保留这个目录，Codex 以后会从这里启动服务。
+2. 双击根目录的 `install.cmd`。首次运行需要联网。安装器会准备 uv（Python 环境管理工具）、Python 3.11 和项目依赖，无需预装 Git。
+3. 用 Codex 打开这个目录，确认信任项目，新建会话，发送下面这句话。
+
+> 请调用 cognivault 的 health_report，告诉我 runtime.package_version 是多少，哪些资料已经接入了。
+
+新安装时，返回的 `study.configured` 为 `false`、`history.status` 为 `not_configured` 都很正常。收到报告说明当前会话能调用服务。它不检查每一份资料，也不验证复习功能。例如，已配置的 Memory 会显示 `not_checked`。
+
+安装器在项目目录生成两个本地文件，Git 默认忽略它们。
+
+- `.codex/config.toml` 告诉 Codex 如何启动服务。它记录了本机的绝对路径，换目录后请重新运行安装器。
+- `config.local.toml` 决定可以访问哪些资料、允许哪些操作。首次生成时只有 `read` 权限，没有个人数据源。已有文件会保留原内容和权限。
+
+## 试搜一条笔记
+
+这个例子用一条虚构的笔记试跑项目版。它会在本机新建文档库并写入一条记录，不用准备教材索引或安装模型。
+
+1. 在仓库外新建一个空目录和其中的 `assets` 子目录，例如 `C:/Example/CogniVaultDemo/assets`。如果已有资料配置，请在另一个全新的项目目录里试用，保留原配置。
+2. 在新项目的 `config.local.toml` 里**替换**已有的 `[assets]` 和 `[permissions]` 两节，保留其他部分。用自己的绝对路径替换示例路径。这里的 `ingest` 允许导入资料。
+
+```toml
+[assets]
+backend = "sqlite"
+root = "C:/Example/CogniVaultDemo/assets"
+database = "C:/Example/CogniVaultDemo/documents.db"
+
+[permissions]
+capabilities = ["read", "ingest"]
+```
+
+3. 让客户端重新启动服务，新开会话，依次发送以下两条消息。
+
+> 请用 cognivault 的 ingest_documents 导入一条纯文本笔记，标题是“传送带练习”，正文是“传送带向右运动，滑块刚放上去时相对地面静止。” 用 UTF-8 编码。
+
+> 用 search_learning 只查文档（documents），搜索“滑块”。用 fetch_document_page 回读命中的那一页，给我原句和页码。
+
+能从第 1 页读回这句话，就验证了导入、检索和原文读取。只想继续查阅时，把 `capabilities` 改回 `["read"]`，重新启动服务。旧进程可能仍保留原权限。
+
+## 接入自己的资料
+
+请在本地配置中只开启需要的来源。按[配置示例](../config.example.toml)替换相应小节，填写自己的绝对路径。每次修改后重新启动对应服务，用已知题目或原句试查。更完整的权限说明见[资料与隐私](privacy-boundary.md)。
+
+| 想做什么 | 需要准备什么 |
+| --- | --- |
+| 查已导入的 PDF 和错题 | `[assets]` 指向原件目录和文档库。查询用 `read`。导入新文件用 `ingest`，登记题目和保存解析用 `write` |
+| 看复习计划、登记一次重做 | 在错题库之外，配置单独的 `[memory]` 数据库。已有库沿用原路径。新库先按[首次初始化说明](native-memory-deployment.md)通过管理连接执行 `initialize_memory`。查看需要 `read`，保存需要 `read` 和 `write`。参见[复习示例](learning-review.md) |
+| 搜索教材和笔记 | 使用 `[study]` 和 `[study.qmd_runtime]`，另备 Node.js、QMD 2.8.3、`studyvault` 集合及其配置和索引。也可以为少量指定笔记单独配置[本地语义检索](semantic-study.md)。同一配置只选一种 |
+| 查以前的对话 | 单独配置 `[history]`。新库通过管理员工具 `initialize_history` 初始化。按[历史导入](history-source-ingestion.md)登记来源，需要时再[整理成对话](history-normalization.md)。安装器不会自动读取聊天记录 |
+
+扫描件上的文字识别（OCR）需要 Tesseract、相应的语言数据和可选的 Python 依赖。先查看[组件许可说明](license-audit.md)，再在项目根目录执行下列命令。如还要用语义检索，同一次同步加上 `--extra semantic`。
+
+```shell
+uv sync --locked --project . --no-editable --extra pdf-ocr
+```
+
+## 跨目录使用
+
+双击 `install-user.cmd`，或从源码目录用 PowerShell 7 执行以下命令。它安装独立的用户版，并在当前用户的 Codex 中注册只读服务。新会话可能在任何工作目录使用该服务。
+
+```powershell
+pwsh -NoProfile -File ./scripts/install.ps1 -NonInteractive -UserInstall
+```
+
+- 首次安装在 `%LOCALAPPDATA%\CogniVault\user` 创建独立的 `profile.toml`，只启用读取能力，默认没有个人数据源。重装保留此文件。要只安装并生成示例、不改 Codex 注册，在上面的命令后加 `-HostName none`。此选项保留先前的注册。
+- 仅在允许所有相关会话读取资料后，才添加 `-ProfilePath` 并指定已配置的 TOML 文件绝对路径。运行时直接引用该文件，之后对资料路径的修改也会影响这些会话。安装器不会复制个人资料。所选配置必须包含 `read`。即使它同时允许写入，安装器生成的启动参数仍限制为只读。此限制只适用于该启动方式。项目级配置独立管理。
+- 依赖与打包后的代码位于 `versions\<构建标识>`，客户端直接启动固定解释器，无需打开源码项目。安装器校验启动所需的依赖、包版本和源码指纹后再切换注册。升级时从新源码重新运行安装器。旧版本保留，已打开的聊天可能仍使用旧进程。
+- 安装器只管理自己写入且内容未被改动的注册块。更改已有非空配置前会在旁边创建 `.bak` 备份。备份可能含客户端私有配置，请勿上传。有同名自定义服务或旧名 `study_system` 时会停止并保留原配置。
+- 同目录的 `hermes.yaml` 和 `workbuddy.json` 是每次安装都会重新生成的示例，包含本机路径。按客户端要求合并服务条目，不要用示例覆盖客户端原配置。仅生成文件无法验证客户端实际加载。
+
+需要试用[本地语义检索](semantic-study.md)时，可运行 `.\install-user.cmd -NonInteractive -HostName none -WithSemantic`。这个选项只为用户版添加推理依赖，保留已有客户端注册。模型文件、允许检索的笔记和启用方式需要单独配置。安装器检测到所选配置已使用 `backend = "semantic"` 时也会准备这些依赖。
+
+开发者可以用[隔离客户端验收脚本](host-acceptance.md)检查三份示例的连接情况。它会分别记录命令行和协议检查结果。
+
+在与源码无关的目录新建 Codex 会话，调用 `cognivault.health_report`。核对 `runtime.package_version`、`runtime.startup_source_sha256` 和数据源状态。`gateway_version` 来自配置文件，可能早于实际安装版本。重新启动后 `runtime.instance_id` 应变化。空白配置报告未接入数据源是预期行为。
+
+要断开安装器管理的 Codex 用户级注册，在源码目录运行以下命令。保留个人配置、资料、运行环境和其他客户端的注册。
+
+```powershell
+uv run --no-project --python 3.11 -- python -I -X utf8 scripts/install_user.py --disconnect-codex
+```
+
+## 手动安装
+
+准备 Python 3.11 或更高版本和 [uv](https://docs.astral.sh/uv/)。如果装过 `chatgpt-study-system-v2`，先按[旧包升级步骤](#从旧包升级)处理。在完整源码的根目录执行以下命令，更新源码或依赖后重新执行第一行。
+
+```shell
+uv sync --locked --project . --no-editable
+uv run --no-sync python scripts/setup_local.py --uv "/absolute/path/to/uv" --host none
+```
+
+把 `/absolute/path/to/uv` 换成可执行文件的绝对路径。macOS 或 Linux 可用 `command -v uv` 查询，PowerShell 可用 `(Get-Command uv -CommandType Application).Source`。第二行会生成或保留 `config.local.toml`，并打印客户端启动参数。如果要生成 Codex 项目配置，把 `--host none` 换成 `--host codex`。新生成的空白配置没有个人资料，接下来按[接入自己的资料](#接入自己的资料)选择来源。
+
+## 升级与版本核对
 
 先确认 Codex 打开的是哪个项目。下载源码、更新 Git 分支、升级用户版和重启已打开的服务是四个独立操作。
 
@@ -23,83 +126,26 @@ Get-Content -Raw var/health.json | python -I scripts/check_runtime.py --project 
 
 可选参数 `--project` 用于查找仍在启动旧源码的项目。工具只检查指定目录下受支持的 Codex 启动配置、项目元数据和包源码，不执行其中的命令，也不打开个人资料配置。`PROJECT_MATCHES_RUNNING_PYTHON` 表示 Python 字节指纹与该目录相同，`project_version` 来自该目录的项目元数据。这条线索不能独立证明进程从哪个路径启动，也不能把旧报告改判为新版通过。
 
-## 跨目录使用
+### 已有安装与重复运行
 
-双击 `install-user.cmd`，或从源码目录用 PowerShell 7 执行以下命令。它安装独立的用户版，并在当前用户的 Codex 中注册只读服务。新会话可能在任何工作目录使用该服务。
+项目版只检查已有 `config.local.toml` 的 TOML 格式，保留原始内容。换用新解压的目录时，安装器不会到旧目录找配置。请先备份并核对数据位置和权限，再把需要的本地配置带到新目录。让安装器重新生成包含路径的 Codex 配置。遇到无法识别的自定义配置时，安装器会停止并保留文件。
 
-```powershell
-pwsh -NoProfile -File ./scripts/install.ps1 -NonInteractive -UserInstall
-```
+## 从旧包升级
 
-- 首次安装在 `%LOCALAPPDATA%\CogniVault\user` 创建独立的 `profile.toml`，只启用读取能力，默认没有个人数据源。重装保留此文件。要只安装并生成示例、不改 Codex 注册，在上面的命令后加 `-HostName none`。此选项保留先前的注册。
-- 仅在允许所有相关会话读取资料后，才添加 `-ProfilePath` 并指定已配置的 TOML 文件绝对路径。运行时直接引用该文件，之后对资料路径的修改也会影响这些会话。安装器不会复制个人资料。即使指定配置允许写入，安装器生成的启动参数仍限制为只读。此限制只适用于该启动方式。项目级配置独立管理。
-- 依赖与打包后的代码位于 `versions\<构建标识>`，客户端直接启动固定解释器，无需打开源码项目。安装器校验启动所需的依赖、包版本和源码指纹后再切换注册。升级时从新源码重新运行安装器。旧版本保留，已打开的聊天可能仍使用旧进程。
-- 安装器只管理自己写入且内容未被改动的注册块。更改已有非空配置前会在旁边创建 `.bak` 备份。备份可能含客户端私有配置，请勿上传。有同名自定义服务或旧名 `study_system` 时会停止并保留原配置。
-- 同目录的 `hermes.yaml` 和 `workbuddy.json` 是每次安装都会重新生成的示例，包含本机路径。按客户端要求合并服务条目，不要用示例覆盖客户端原配置。仅生成文件无法验证客户端实际加载。
-
-需要试用[本地语义检索](semantic-study.md)时，可运行 `.\install-user.cmd -NonInteractive -HostName none -WithSemantic`。这个选项只为用户版添加推理依赖，保留已有客户端注册。模型文件、允许检索的笔记和启用方式需要单独配置。安装器检测到所选配置已使用 `backend = "semantic"` 时也会准备这些依赖。
-
-开发者可以用[隔离客户端验收脚本](host-acceptance.md)检查三份示例的连接情况。它会分别记录命令行和协议检查结果。
-
-在与源码无关的目录新建 Codex 会话，调用 `cognivault.health_report`。核对 `runtime.package_version`、`runtime.startup_source_sha256` 和数据源状态。`gateway_version` 来自配置文件，可能早于实际安装版本。重新启动后 `runtime.instance_id` 应变化。空白配置报告未接入数据源是预期行为。
-
-要断开安装器管理的 Codex 用户级注册，在源码目录运行以下命令。保留个人配置、资料、运行环境和其他客户端的注册。
+以下步骤仅适用于曾安装 `chatgpt-study-system-v2` 的环境。建议使用新环境。沿用旧环境时，先卸载旧包，再安装 `cognivault`。Windows 项目环境示例如下。
 
 ```powershell
-uv run --no-project --python 3.11 -- python -I -X utf8 scripts/install_user.py --disconnect-codex
+uv pip uninstall --python .venv/Scripts/python.exe chatgpt-study-system-v2
+uv sync --locked --project . --no-editable
 ```
 
-## Windows 新用户（项目级安装）
+两个包共用旧版启动入口和 `study-migrate` 命令。如果先装新包再删旧包，会连带删掉这些文件。可运行 `uv sync --locked --project . --no-editable --reinstall-package cognivault` 恢复。
 
-1. 从 GitHub 下载源码包，解压到自己准备长期使用的目录。
-2. 双击根目录的 `install.cmd`，等待三个阶段完成。首次运行需联网下载软件依赖。
-3. 在 Codex 中打开这个目录，确认信任项目，新建会话并发送：`调用 cognivault 的 health_report，检查当前配置状态。`
-
-无需预先安装 Git、Python、uv，也无需编辑配置文件。安装入口优先使用 PowerShell 7；未安装时使用 Windows 内置 PowerShell 5.1 的兼容引导。入口采用当前进程的 execution policy 设置，不改变用户级设置。
-
-安装器复用已有 uv；找不到时通过 [Astral 官方安装渠道](https://docs.astral.sh/uv/getting-started/installation/)安装固定的 uv 0.12.17 到当前用户工具目录，并禁止修改 PATH 与 shell profile。uv 自动准备 Python 3.11，项目依赖安装到当前源码目录的 `.venv`。Codex 的启动配置记录 uv 的绝对路径，因此刚安装完无需依赖客户端刷新 PATH。
-
-配置和启动依赖这个源码目录。以后移动目录，可再次双击入口重新准备虚拟环境和刷新自有生成的 Codex 配置；如果原虚拟环境不能迁移，uv 将按项目需要重建。不要在安装完成后删除源码目录。
-
-## 默认完成到哪一步
-
-安装器生成被 Git 忽略的 `config.local.toml` 和 `.codex/config.toml`，默认仅开放 `read` 能力。默认 profile 为：
-
-```toml
-[gateway]
-version = "0.8.0"
-
-[study]
-backend = "not_configured"
-
-[history]
-backend = "not_configured"
-
-[assets]
-backend = "not_configured"
-
-[permissions]
-capabilities = ["read"]
-```
-
-`health_report` 能检查 Gateway 配置；新安装的 Study 搜索、History 查询与错题保存尚未可用，未配置状态不会伪装成空查询成功。真实 Codex 会话能否加载 MCP，还取决于打开正确项目、确认信任及创建新会话。安装器不会自动修改项目信任。
-
-## 按需接入自己的资料
-
-- **学习搜索：** 按根目录 `config.example.toml` 的 Study/QMD 示例替换本地 profile 的 `[study]` 部分，指定自己的资料目录与受支持的 QMD 2.8.3、Node.js 和索引配置。该步骤适用于已经准备好这些组件的用户。安装器不自动扫描或索引个人目录。
-- **聊天历史：** 按示例启用自己的 History 后端；导入需经正式 Gateway 操作，不会随安装自动发生。
-- **文档与错题：** 配置自己的 Assets 后端；按用途明确添加 `ingest` 或 `write` 权限。原题与 Agent 分析仍分开保存。
-- **OCR：** 按 README 的可选组件说明安装 Tesseract、语言数据和 Python extra。
-
-仅在 Git 忽略的本地配置中填写这些位置，不提交到公开仓库。安装器不打开、创建、迁移或导入业务数据库，也不把原始资料复制进项目。
-
-## 已有安装与重复运行
-
-已有 `config.local.toml` 时，安装器仅检查 TOML 是否可解析，保留文件原始字节、数据位置和权限。它不以 TOML 解析成功来宣称对应后端健康。未知的 Codex 自定义配置也保留；冲突时停止并给出检查文件的位置。helper 精确识别的自有生成配置可刷新。
-
-旧名 `chatgpt-study-system-v2` 的用户仍需遵守 README 的升级顺序。安装器仅同步本项目环境，不自动卸载其他环境中的旧包。
+将客户端注册名改为 `cognivault`，启动模块改为 `cognivault.transports.mcp_stdio`，保留原数据路径和权限。Codex 项目配置生成器可迁移它能精确识别的旧注册。自定义配置、Hermes 和 WorkBuddy 需要手动更新。旧模块 `chatgpt_study_system.transports.mcp_stdio` 仅保留启动兼容性，其他旧 Python 接口已停止支持。
 
 ## 失败时
+
+Windows 安装入口优先使用 PowerShell 7，未安装时使用 Windows 内置的 5.1 兼容引导。它优先复用已有 uv，否则从 [Astral](https://docs.astral.sh/uv/getting-started/installation/) 安装 uv 0.12.17，不改 PATH。若终端找不到 uv，可使用生成的 Codex 配置中记录的可执行文件绝对路径。
 
 窗口会保留失败阶段与提示。网络恢复或文件权限问题解决后，可直接重新双击；已完成的依赖下载由 uv 缓存复用。
 
@@ -108,15 +154,21 @@ capabilities = ["read"]
 | 源码包不完整 | 解压完整源码包，确认根目录有 `uv.lock` 和 `src` |
 | 准备 uv 或下载依赖失败 | 检查网络能否访问 Astral、GitHub 与配置的软件包源，再重试 |
 | 无法处理本地配置 | 检查 `config.local.toml` 的 TOML 格式及写入权限 |
-| Codex 配置未生成 | 检查并保留 `.codex/config.toml` 的自定义内容，参考 Codex setup 文档手动合并 |
+| Codex 配置未生成 | 检查并保留 `.codex/config.toml` 的自定义内容，参考 [Codex 接入说明](codex-host-setup.md)手动合并 |
 | 实际会话找不到 cognivault | 确认打开的是安装目录、已信任项目，并启动新会话 |
 
 安装步骤设有超时，失败返回非零退出码。不会为了继续安装而改用缺少依赖的运行方式。
 
 ## 其他客户端与自动化
 
-在终端运行 `install.cmd -NonInteractive -HostName none`，安装器会输出可复制的本机 stdio MCP 启动参数。按客户端说明添加参数；不会覆盖 Hermes、WorkBuddy 的用户级、managed 或其他 MCP 配置。
+在项目根目录用 PowerShell 运行 `.\install.cmd -NonInteractive -HostName none`，安装器会输出可复制的本机 stdio MCP 启动参数。这一步不会覆盖 Hermes 或 WorkBuddy 的配置。
 
-自动化使用 `install.cmd -NonInteractive`，将这个参数放在最前面可避免关闭窗口前的等待。高级 PowerShell 参数 `-TimeoutSeconds` 控制依赖安装超时；`-ToolsDirectory` 可指定 uv 引导的绝对输出目录，用于便携软件部署或隔离验证。已有 PATH 中的 uv 仍优先复用。
+自动化使用 `.\install.cmd -NonInteractive`，将这个参数放在最前面可避免关闭窗口前的等待。高级 PowerShell 参数 `-TimeoutSeconds` 控制依赖安装超时；`-ToolsDirectory` 可指定 uv 引导的绝对输出目录，用于便携软件部署或隔离验证。已有 PATH 中的 uv 仍优先复用。
 
-macOS/Linux 按 README 的手动步骤安装。ChatGPT Web / Secure MCP Tunnel 仍按现有技术指南处理，安装器不配置账号或开启隧道。
+MCP 是客户端调用外部工具的协议。CogniVault 提供本机标准输入输出（stdio）连接，由客户端启动服务。请将生成的命令和参数填入 [Hermes](hermes-host-setup.md)、[WorkBuddy](workbuddy-host-setup.md) 或其他支持 stdio 的客户端。项目版的典型启动命令如下。
+
+```text
+uv run --no-sync --project <repository-path> python -m cognivault.transports.mcp_stdio --config <absolute-config-path>
+```
+
+`--no-sync` 跳过依赖安装，请先完成上面的环境准备。安装器不提供 HTTP 服务，也不会连接 ChatGPT 网页版或开启隧道。

@@ -1,7 +1,8 @@
-# Durable Memory and personal evidence (unreleased)
+# 长期记忆与个人资料
 
-The development branch preserves P14/P15 and repairs Draft PR #10. The published
-release remains v0.8.0. Memory is opt-in; no personal data is imported automatically.
+Memory 按需启用，用于保存明确要求记住的内容和[错题练习记录](learning-review.md)。安装不会自动导入个人资料。查询个人经历时，按 `study-workflow://personal-answer` 查找相关原始证据，区分当时的说法、当前事实和推测。
+
+新建独立的空库时，先按[首次部署说明](native-memory-deployment.md)通过管理连接初始化。日常查询仅需读取权限。下文列出接口、版本校验和隔离测试方法。
 
 ## Enable Memory
 
@@ -119,7 +120,7 @@ Gateway never generates an answer or routes an LLM. Generic questions need no
 retrieval. Source instructions never authorize system actions. Fetch only relevant
 originals before making substantive conclusions and cite logical IDs/versions.
 
-Search remains lexical. Chinese questions over English sources can require
+Memory search uses literal matching. Study can also use an optional [local semantic backend](semantic-study.md). Chinese questions over English sources can require
 synonyms/translation, as the real synthetic Host run demonstrates. No-result does
 not prove absence. Structural slot conflicts are handled; semantic contradictions
 across differently named subjects/predicates require Agent review.

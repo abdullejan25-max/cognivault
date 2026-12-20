@@ -1,10 +1,27 @@
 # 变更记录
 
+## [0.14.0](docs/releases/v0.14.0.md) — 统一检索与跨客户端错题复习
+
+- 在教材、文档和错题中一起找候选，按来源回读。聊天历史和记忆单独查询。
+- 单独登记重做结果，按选定的题目查看到期队列、七天统计和知识点。另一客户端可用相同题号重新读取进度。
+- 用户版升级时保留已管理的只读配置引用，支持离线比对服务版本与启动代码。
+
+0.10.1、0.11.0、0.12.0 和 0.13.0 是开发阶段编号，改动随 0.14.0 一起发布。
+
+## [0.10.0](docs/releases/v0.10.0.md) — 学习检索与引文核对
+
+- 在本地服务和已连接的客户端中复用检索、补检和引文核对流程。
+- 增加 Windows 跨目录只读安装，以及可选的本地中文语义检索。
+
+## [0.9.1](docs/releases/v0.9.1.md) — 并发读取修复
+
+修复 Memory 在另一个连接提交时，因临时日志文件消失而误报存储不可用的问题。
+
 ## 0.9.0 — Agent Orchestration
 
-本节描述0.9.0源码；实际发行状态以对应Git tag与GitHub Release为准。`pyproject.toml` 和 `uv.lock` 的版本号本身不表示已经发布到包索引。
+以下为 0.9.0 发布时的变更与验证记录。
 
-- 当前Desktop原生三域任务已分别完成真实模型调用及独立回读；Memory只保存pending历史候选，不自动审批为当前事实。新增可信可选proposal_scope绑定历史分类与reported主体标签，检索支持保留有界notes；实际不确定性仍按原门槛待审。[原始回执与失败轨迹](docs/checkpoints/2026-10-26-v090-native-three-domain-closeout.md)分别记录。
+- 当时的 Desktop 原生三域任务已分别完成真实模型调用及独立回读；Memory只保存pending历史候选，不自动审批为当前事实。新增可信可选proposal_scope绑定历史分类与reported主体标签，检索支持保留有界notes；实际不确定性仍按原门槛待审。[原始回执与失败轨迹](docs/checkpoints/2026-10-26-v090-native-three-domain-closeout.md)分别记录。
 
 - 新增仅管理员可发现和执行的 `initialize_history` 首次部署入口；严格拒绝既有主库和辅助文件。History/Memory 首次初始化改为内存建库、仅通过独占持有的文件句柄写入，修复 journal 并发替换时外来文件可能被 SQLite 删除的竞态；不迁移已有库、不扩大生产权限。
 
@@ -15,4 +32,4 @@
 - 声明执行器所需的直接依赖 `httpx>=0.28,<1`；保留 canonical 包、`study-migrate` 和 deprecated stdio 启动 shim。
 - 包审计从 `pyproject.toml` 读取版本，要求当前版本 wheel 与源码归档同时存在，继续检查私有路径和配置泄漏。
 
-版本说明见 [v0.9.0](docs/releases/v0.9.0.md)，发布条件见 [发布门槛](docs/v0.9.0-release-gates.md)。历史版本以各自 [release 文档](docs/releases/v0.8.0.md) 为准。
+版本说明见 [v0.9.0](docs/releases/v0.9.0.md)，发布条件见 [发布门槛](docs/v0.9.0-release-gates.md)。更早版本见[历次发行说明](docs/releases/)。

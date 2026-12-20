@@ -29,7 +29,7 @@ V2 获取/导入/验收仍走正式 MCP/Gateway。准备一个 Git 外 JSON desc
 替换以上占位符，并保护所有 V2 Study/History/Assets/runtime 根。未定位的来源不能
 随便猜路径；使用 waiting_for_export/not_found/review_required/gateway_unavailable。
 
-从当前开发源码执行时，先刷新非 editable 安装。首次从旧 distribution 升级，应按 [README](../README.md#upgrade-from-the-former-distribution) 使用新环境或先卸载 `chatgpt-study-system-v2` 再安装 `cognivault`，避免共享 shim / CLI 被旧包卸载删除。只运行 `--no-sync` 会复用旧包，旧版本可能不含本模块。P13 当时的本地 wheel 已独立安装并做两次合成 inventory smoke；该历史结果不代表改名后的真实 Host 验收。
+从当前开发源码执行时，先刷新非 editable 安装。首次从旧 distribution 升级，应按 [旧包升级说明](installation.md#从旧包升级) 使用新环境或先卸载 `chatgpt-study-system-v2` 再安装 `cognivault`，避免共享 shim / CLI 被旧包卸载删除。只运行 `--no-sync` 会复用旧包，旧版本可能不含本模块。P13 当时的本地 wheel 已独立安装并做两次合成 inventory smoke；该历史结果不代表改名后的真实 Host 验收。
 
 ```powershell
 uv sync --extra dev --no-editable --reinstall-package cognivault

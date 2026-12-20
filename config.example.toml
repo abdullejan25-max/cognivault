@@ -2,7 +2,8 @@
 # Use a placeholder here; do not put personal paths or data in this file.
 
 [gateway]
-version = "0.8.0"
+# Profile metadata only. Check health_report.runtime.package_version for the installed version.
+version = "0.14.0"
 
 [study]
 root = "C:/PATH/TO/STUDY_ROOT"

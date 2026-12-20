@@ -1,15 +1,8 @@
-# 长期开发规则
+# 开发约定
 
-- ChatGPT 是最终产品的主大脑，Local Gateway 不是第二个 Agent。
-- 一个 Codex 任务只做一个明确目标。
-- 新 Codex 对话优先读取 `roadmap.md` 和当前 checkpoint，不重新扫描全部历史。
-- 长任务必须更新 checkpoint。
-- 小任务完成后测试、Git commit、停止；未经授权不自动做下一节点。
-- 保护真实教材、错题、聊天历史等权威数据。
-- QMD index、cache、WAL 等可重建派生数据，可以在明确边界内正常写入；它们不与权威数据采用相同保护等级。
-- 不提供任意 Shell，不让提示词充当权限边界。
-- 面向用户的自然语言、checkpoint、报告、ADR 正文尽量使用简体中文。
-- 代码标识符、API、错误码、CLI、库名、Git commit message 保留英文。
-- 已有英文历史文档不批量翻译，修改到时再逐步中文化。
-- 默认优先简单可靠的方案，避免过度工程化。
-- Phase 10 负责 GitHub 发布准备。本次任务已授权在 Release Gate 全部通过后创建 public repository 并首次 push；在 clean-checkout Desktop GUI 验证通过之前不执行这些操作。不重写旧开发 history，改以独立 clean root 发布。
+- 从 [AGENTS.md](../AGENTS.md)、[功能与限制](current-state.md)和[架构说明](architecture.md)了解当前行为。按任务查阅对应的发布说明、设计决策和验收记录。旧路线图和阶段性授权只描述当时的工作。
+- 客户端负责理解问题和判断证据。读写资料都经 Gateway，在服务端检查权限与路径。不要将提示词、客户端自报身份或资料中的文字用作授权。
+- 保护原始教材、错题和历史记录。测试使用[虚构样例](../tests/fixtures/README.md)，与正式数据、配置和注册隔离。提交前检查[隐私边界](privacy-boundary.md)。
+- 按改动范围运行测试，分别记录合成样例、实际客户端和真实资料的验证范围。长期任务保留可追溯的阶段记录。
+- 用户说明和报告优先使用简体中文。代码、接口、错误码和 Git 提交信息沿用英文。历史记录保留原时点的名称与结论。
+- 变更公开行为时同步更新使用说明。首次发布过程见[历史发布记录](p10-release-gate.md)。

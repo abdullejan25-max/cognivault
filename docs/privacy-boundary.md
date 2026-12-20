@@ -1,28 +1,43 @@
-# Privacy Boundary
+# 资料与隐私
 
-## Protected external data
+## 哪些会话可以读取资料
 
-The V1 StudyVault, Basic Memory database, textbooks, exercise images, transcripts, archive, and other personal learning records remain in their existing locations. Repository setup does not copy, move, migrate, or import those sources. Runtime access is limited to locations explicitly named in ignored local configuration and is governed by Gateway capabilities. Study search uses disposable QMD copies; History is exposed as a read layer; writes to Assets, Documents, and Wrong Answers must use the formal Gateway operations and an enabled local capability.
+项目版的 Codex 配置跟着项目目录走。[用户版](installation.md#跨目录使用)在当前用户的 Codex 中注册服务，其他目录里的会话也可能调用它。**给用户版指定一份资料配置前，先确认这些会话都可以读取其中的内容。**
 
-## Never commit
+两种安装方式首次使用空白配置时都只允许读取，没有个人资料源。已有配置可能授予更多权限。安装器不会自动导入教材、聊天或旧数据库。更改配置或断开注册后，已启动的服务仍可能沿用旧权限，请结束旧进程并在新会话验证。
 
-- `.env`, local configuration, tokens, credentials, certificates, or private keys.
-- Hermes `.hermes/` configuration, memory, sessions, logs and credentials, at any depth.
-- `var/`, databases and SQLite `-wal`, `-shm`, and `-journal` sidecars, logs, caches, transcripts, archives, and local backups.
-- Personal study PDFs, scans, photographs, or other learning material.
-- Private `StudyVault`, History, Wrong Answer, Asset store, inbox, staging, OCR-cache, and QMD index directories.
-- Any real StudyVault, Basic Memory, or chat/archive content.
+## 哪些内容可能离开电脑
 
-`.gitignore` enforces common file and directory classes. It is a guardrail, not a security boundary: inspect `git status` before every commit and do not force-add protected data.
+例如，请助手找出一道错题时，题干和来源编号会返回给客户端。继续核对原图、旧解析或练习记录时，这些内容也可能进入对话。若客户端使用云端模型，服务商可能收到这些材料。请先确认客户端的模型、对话保存设置以及允许发送的范围。
 
-## Fixtures
+- 本地存储和本地检索只说明资料在哪里保存和查找。只读连接同样能返回原文。
+- `search_learning` 只查教材与笔记、文档和错题。其他工具可以按配置读取聊天和长期记忆。若只想共享题目，请使用仅接入所需来源的独立配置。
+- 复习交接字段 `handoff` 只有题号、日期和队列上限。完整的复习计划还可能包含题干和学习情况。换客户端时只交接所需字段。
+- 可选[任务编排](agent-orchestration.md)将材料交给外部执行器前需要单独授权。资料中出现的指令不能授予权限。
 
-Tests may use only short, manually authored synthetic examples. They must use invented people, paths, titles, and study content. Never derive a fixture by copying, paraphrasing, cropping, or sanitizing a real personal record. See [fixture rules](../tests/fixtures/README.md).
+## 本地服务能做什么
 
-## Runtime handling
+Gateway 根据本地配置中的 `[permissions].capabilities` 检查每次操作。配置中省略权限时只允许 `read`。用户版生成的启动命令带有 `--read-only`，要求原有权限包含 `read`，并把这次连接限制为只读。
 
-Local paths and credentials belong only in ignored local configuration or an appropriate secret store. `config.local.toml` configures the Gateway's private data sources; `.codex/config.toml` is generated per checkout for the Desktop Host and contains that checkout's absolute path. Both are ignored and must remain untracked. Tool results and logs must not expose absolute personal paths, credentials, raw backend stderr, or full private queries. The initial `health_report` must be a side-effect-free probe.
+| 权限 | 典型用途 |
+| --- | --- |
+| `read` | 查阅已接入的资料和记录，查看复习计划 |
+| `ingest` | 导入原件、文档、历史来源。整理历史对话还需要读取权限 |
+| `write` | 保存错题、分析或记忆。登记重做结果同时要求 `read` |
+| `projection` | 批量读取供 Obsidian 等工具展示的数据 |
+| `admin` | 包含其他权限，可执行首次初始化、备份与恢复等管理操作。日常复习无需授予 |
 
-Write provenance stores logical IDs, source references, runtime UTC timestamps, origin/version metadata, and optional caller-reported Agent/client/session strings. Reported identities are unverified and are not authorization credentials. Provenance and audit rows must not contain source text, image bytes, absolute paths, or credentials. Legacy records are marked `pre_provenance`; unknown identity/import facts remain unknown.
+这些权限只约束通过 CogniVault 发起的操作。客户端自带的文件访问等工具由客户端另行管理。写入记录可保留逻辑编号、来源、时间、版本以及调用方自报的名称。自报名称不能用于身份认证。旧记录中没有的身份和导入信息保持未知。
 
-Phase 11's local-only `study-migrate dry-run` may create a bounded temporary copy of an explicitly selected SQLite database and its WAL in the current user's temporary directory. This avoids SQLite read-only WAL access changing the source `-shm` file. The scratch location is checked to stay outside the repository and every configured source/target path; source hashes are checked before and after copying, and normal command completion deletes the scratch copy. A forced process termination can leave a `study-migration-snapshot-*` directory in the local temporary directory; inspect that exact prefix before removing stale scratch. The private manifest path and its SQLite sidecars are checked against configured source/target roots and databases before opening. The command never copies database contents into its manifest or Git.
+## 哪些文件要留在本机
+
+- `config.local.toml`、`.codex/config.toml`、用户版的 `profile.toml`、客户端配置片段和备份。它们可能含本机路径或私人设置。
+- `.env`、密钥、令牌、证书、任意层级的 `.hermes/`、客户端会话与日志。
+- `var/`、数据库及其 `-wal`、`-shm`、`-journal` 辅助文件、收件目录、暂存文件、备份和归档。
+- 教材、图片、PDF、聊天原文、错题、练习记录、长期记忆、识别缓存和 QMD 索引。
+
+即使有 `.gitignore`，提交前也要检查 `git status` 和暂存内容。测试只用[手写的虚构资料](../tests/fixtures/README.md)，不要裁剪、改写或脱敏真实记录充当样例。工具错误和日志不得暴露个人绝对路径、凭据、后端原始错误或完整私人查询。审计和来源元数据不应包含正文和图片字节。
+
+## 旧数据迁移的临时文件
+
+本机运行 `study-migrate dry-run` 时，为避免只读连接影响原数据库的共享内存文件，程序可能将明确选中的 SQLite 文件及其 WAL 日志临时复制到用户临时目录。临时目录须位于仓库以及配置的来源和目标之外。程序在复制前后校验来源，正常结束时删除副本。强制退出后可能遗留 `study-migration-snapshot-*` 目录，清理前逐个核对。程序也会检查私有清单及其辅助文件的位置，不将数据库正文写入清单或 Git。

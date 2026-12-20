@@ -1,6 +1,6 @@
 # Production ingress
 
-当前安装、标准 MCP registration 与 stdio module 使用 `cognivault` / `cognivault.transports.mcp_stdio`。先按 [README](../README.md#upgrade-from-the-former-distribution) 使用新环境，或先卸载 `chatgpt-study-system-v2` 再安装 `cognivault`；旧新 distribution 共享旧 stdio shim 与 `study-migrate` launcher，反向卸载会删除共享文件。Codex helper 只迁移精确识别的旧生成配置；自定义 multi-profile 配置及 WorkBuddy/Hermes 配置需手动变更 registration/module，保留私有 backend 与 capabilities。历史 readonly / P12 isolated aliases 不因改名而自动变化。
+当前注册名为 `cognivault`。安装方式及兼容范围见[安装说明](installation.md)和[旧包升级步骤](installation.md#从旧包升级)。旧版只读配置和 P12 隔离别名仍按原用途保留。
 
 下方生产 smoke 与 Host 结果是更名前 P13 的历史验收，保留原范围；本页更新没有读取、迁移或写入生产数据。改名后的真实 Host 与存量数据兼容需另经已授权 Gateway 验收，历史 synthetic 授权不代表可以再次执行 production smoke。
 
