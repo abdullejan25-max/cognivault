@@ -7,7 +7,7 @@ Windows、Python 3.11、两个独立安装的 wheel，所有输入均为虚构�
 - 用旧 wheel 在启用语义、历史、文档、Memory 和恢复的合成配置下导出 65 个管理连接工具和 42 个只读工具。逐项比较名称、输入输出模式及读写、破坏性和外部访问标记，另核对工作流、资源模板和提示入口。[回归测试](../tests/test_public_contract.py)在进程内通过 MCP SDK 比对，未覆盖所有输入组合或每个响应的全部字段。
 - [发行包测试](../tests/test_release_journey.py)通过独立 stdio 进程验证两条路径。分别用新版和旧版初始化独立环境，接入虚构历史和文档、检索并回读原页、登记错题和解析、只显示重做题干、按虚构学习者明确要求登记练习并独立回读。切换到新版只读进程后写入被拒，解析和练习一致。相同请求重放未重复计数。新版追加第二次记录后，原版本只读进程能回读两次记录。
 - 两条路径都在首次登记后创建快照，新版执行隔离恢复，核对 Memory 完整性和错题解析版本。范围包括合成 History、文档、错题、Memory 和配置。没有 Study、QMD、迁移账本或真实个人资料。第一次仅初始化空历史库时未满足快照所需的规范化历史校验，后续使用已导入和规范化的合成记录。
-- 用户安装器在注册前使用目标解释器按只读模式加载配置，错误配置不得切换原注册。使用 uv 直接安装 wheel 时，默认硬链接可能让代码指纹为空。使用 `--link-mode copy` 后重新核验，三份配置的版本和双指纹均匹配。
+- 两个源码发行包在同一临时用户目录依次运行用户安装器，升级后保留自定义配置引用和只读参数，两个解释器仍可启动。用户安装器在注册前使用目标解释器按只读模式加载配置，错误配置不得切换原注册。使用 uv 直接安装 wheel 时，默认硬链接可能让代码指纹为空。使用 `--link-mode copy` 后重新核验，三份配置的版本和双指纹均匹配。
 
 ## 重启与交接
 
@@ -36,11 +36,14 @@ Windows、Python 3.11、两个独立安装的 wheel，所有输入均为虚构�
 
 ## 复测
 
-按[语义评测说明](semantic-study.md#用合成题复测)把解释器换成各版本独立安装的带 semantic 依赖的 Python，清空指向源码的 `PYTHONPATH`，使用同一份新版评测脚本和九个题组。运行下面的测试时使用带开发依赖的源码环境。仅指定可信的独立解释器和客户端程序。
+按[语义评测说明](semantic-study.md)准备模型。分别在独立环境用 `--link-mode copy` 安装带 semantic 依赖的 wheel。普通评测脚本优先加载工作树源码。比较发行包请使用下方专用入口，它会核对实际加载位置、版本和运行指纹，再运行九组题。运行下面的测试时使用带开发依赖的源码环境。仅指定可信的独立解释器和客户端程序。
 
 ```powershell
 $env:CV_HOST_TEST_PYTHON = "C:/Example/current/Scripts/python.exe"
 $env:CV_PREVIOUS_PYTHON = "C:/Example/previous/Scripts/python.exe"
+$model = "C:/Example/models/bge-small-zh-v1.5"
+& $env:CV_PREVIOUS_PYTHON -I scripts/evaluate_installed_semantic.py --version 0.14.0 --model-dir $model
+& $env:CV_HOST_TEST_PYTHON -I scripts/evaluate_installed_semantic.py --version 1.0.0 --model-dir $model
 .venv/Scripts/python.exe -m pytest -q tests/test_public_contract.py tests/test_release_journey.py -k "not native_restart"
 ```
 

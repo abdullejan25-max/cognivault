@@ -167,3 +167,11 @@ def test_replacing_the_directory_and_copying_its_marker_does_not_authorize_clean
             root.mkdir()
             (root / "owner.json").write_bytes((saved / "owner.json").read_bytes())
     assert (root / "owner.json").is_file() and (saved / "synthetic.toml").is_file()
+
+
+def test_installed_semantic_evaluation_rejects_checkout_imports(tmp_path):
+    import subprocess
+    script = Path(__file__).resolve().parents[1] / "scripts/evaluate_installed_semantic.py"
+    args = [str(script), "--version", "0.0.0", "--model-dir", str(tmp_path)]
+    result = subprocess.run([sys.executable, *args], cwd=tmp_path, capture_output=True, timeout=30)
+    assert result.returncode == 2 and b"with -I" in result.stderr

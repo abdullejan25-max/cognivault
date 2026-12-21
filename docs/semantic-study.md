@@ -67,6 +67,8 @@ capabilities = ["read"]
 
 ## 用合成题复测
 
+以下命令优先加载工作树源码。要验证独立 wheel，请按[发行包复测](release-validation-1.0.md#复测)使用隔离入口。
+
 在源码目录运行。修改模型路径和 QMD 入口以匹配本机安装。省略两个 QMD 参数时只测语义后端。
 
 ```powershell
