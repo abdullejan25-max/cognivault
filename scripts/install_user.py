@@ -198,6 +198,20 @@ def prepare_runtime(home, uv, version, *, semantic=False):
     return python
 
 
+def validate_profile(python, profile):
+    """Use the selected runtime's parser before switching any registrations."""
+    try:
+        subprocess.run([
+            str(python), "-I", "-X", "utf8", "-c",
+            "import sys; from pathlib import Path; "
+            "from cognivault.runtime import load_gateway_from_config; "
+            "load_gateway_from_config(Path(sys.argv[1]), read_only=True)",
+            str(profile),
+        ], check=True, timeout=60, cwd=profile.parent, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError("新运行环境无法加载只读配置。请检查后端、绝对路径和权限，原注册未切换。") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--uv", default="uv")
@@ -228,6 +242,7 @@ def main():
     with profile.open("rb") as stream:
         use_semantic = opt.semantic or tomllib.load(stream).get("study", {}).get("backend") == "semantic"
     python = prepare_runtime(home, opt.uv, version, semantic=use_semantic)
+    validate_profile(python, profile)
     entry = launch(python, profile)
     if opt.host == "codex":
         register_codex(codex, entry, snapshot=snapshot)

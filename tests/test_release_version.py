@@ -79,7 +79,8 @@ def test_package_audit_does_not_substitute_stale_archives(tmp_path: Path) -> Non
     assert "expected one CogniVault wheel and one source archive" in result.stderr
 
 
-@pytest.mark.parametrize("private", [".codex/config.toml", "StudyVault/private.md", "config.local.toml"])
+@pytest.mark.parametrize("private", [".codex/config.toml", "StudyVault/private.md", "config.local.toml",
+                                     "private.db-wal", "backup.bak", "notes.sqlite3", "server.log"])
 def test_current_archive_privacy_audit_is_still_enforced(tmp_path: Path, private: str) -> None:
     prepare_archives(tmp_path, "0.9.0", private=private)
     result = audit(tmp_path)
@@ -91,5 +92,15 @@ def test_lockfile_matches_source_candidate_version() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
     package = next(item for item in lock["package"] if item["name"] == project["name"])
-    assert project["version"] == "0.14.0"
+    assert project["version"] == "1.0.0"
     assert package["version"] == project["version"]
+
+
+def test_checkout_audit_rejects_untracked_files(tmp_path):
+    import shutil
+    if not shutil.which("git"):
+        pytest.skip("checkout verification requires git")
+    prepare_archives(tmp_path, "1.0.0")
+    subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
+    result = audit(tmp_path)
+    assert result.returncode != 0 and "untracked file" in result.stderr

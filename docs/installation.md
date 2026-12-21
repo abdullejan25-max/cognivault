@@ -11,7 +11,7 @@
 
 ## 项目版
 
-1. 从 [GitHub Releases](https://github.com/abdullejan25-max/cognivault/releases/latest) 下载 **Source code (zip)** 并完整解压。保留这个目录，Codex 以后会从这里启动服务。
+1. 从 [GitHub Releases](https://github.com/abdullejan25-max/cognivault/releases/latest) 下载 **cognivault-1.0.0.tar.gz**（可对照同版 SHA256SUMS 核验）或 **Source code (zip)** 并完整解压。保留这个目录，Codex 以后会从这里启动服务。
 2. 双击根目录的 `install.cmd`。首次运行需要联网。安装器会准备 uv（Python 环境管理工具）、Python 3.11 和项目依赖，无需预装 Git。
 3. 用 Codex 打开这个目录，确认信任项目，新建会话，发送下面这句话。
 
@@ -63,7 +63,7 @@ capabilities = ["read", "ingest"]
 扫描件上的文字识别（OCR）需要 Tesseract、相应的语言数据和可选的 Python 依赖。先查看[组件许可说明](license-audit.md)，再在项目根目录执行下列命令。如还要用语义检索，同一次同步加上 `--extra semantic`。
 
 ```shell
-uv sync --locked --project . --no-editable --extra pdf-ocr
+uv sync --locked --project . --no-editable --link-mode copy --extra pdf-ocr
 ```
 
 ## 跨目录使用
@@ -97,18 +97,22 @@ uv run --no-project --python 3.11 -- python -I -X utf8 scripts/install_user.py -
 准备 Python 3.11 或更高版本和 [uv](https://docs.astral.sh/uv/)。如果装过 `chatgpt-study-system-v2`，先按[旧包升级步骤](#从旧包升级)处理。在完整源码的根目录执行以下命令，更新源码或依赖后重新执行第一行。
 
 ```shell
-uv sync --locked --project . --no-editable
+uv sync --locked --project . --no-editable --link-mode copy
 uv run --no-sync python scripts/setup_local.py --uv "/absolute/path/to/uv" --host none
 ```
+
+直接安装发行 wheel 时，可在独立虚拟环境中运行 `uv pip install --link-mode copy ./cognivault-1.0.0-py3-none-any.whl`。硬链接可能使启动指纹为空。若已使用硬链接安装，重装时加 `--reinstall-package cognivault --link-mode copy`。wheel 不包含源码安装脚本。
 
 把 `/absolute/path/to/uv` 换成可执行文件的绝对路径。macOS 或 Linux 可用 `command -v uv` 查询，PowerShell 可用 `(Get-Command uv -CommandType Application).Source`。第二行会生成或保留 `config.local.toml`，并打印客户端启动参数。如果要生成 Codex 项目配置，把 `--host none` 换成 `--host codex`。新生成的空白配置没有个人资料，接下来按[接入自己的资料](#接入自己的资料)选择来源。
 
 ## 升级与版本核对
 
+从 v0.14.0 升至 v1.0.0 无需数据库迁移。先按[升级前与回退](compatibility.md#升级前与回退)确认备份，保留原配置和旧环境。
+
 先确认 Codex 打开的是哪个项目。下载源码、更新 Git 分支、升级用户版和重启已打开的服务是四个独立操作。
 
 - **项目版**使用当前项目目录下的源码。请在准备长期使用的新版目录运行 `install.cmd`，再从该目录新建会话。打开另一个仍有项目级注册的旧目录，仍可能启动旧代码。安装器不会覆盖其他目录的注册。
-- **用户版**从要升级到的源码目录运行 `install-user.cmd`。安装器会保留它管理的 Codex 注册中上次选定的配置文件和只读限制。显式传入 `-ProfilePath` 可以更换配置。原文件丢失、安装期间客户端配置变化或代码检查失败时停止切换。使用 `-HostName none` 时不读取既有 Codex 注册来选择配置。
+- **用户版**从要升级到的源码目录运行 `install-user.cmd`。安装器会保留它管理的 Codex 注册中上次选定的配置文件和只读限制。显式传入 `-ProfilePath` 可以更换配置。新版解释器会按只读模式加载该配置。原文件丢失、配置解析失败、安装期间客户端配置变化或代码检查失败时停止切换。此检查无法证明每一份资料都可读。使用 `-HostName none` 时不读取既有 Codex 注册来选择配置。
 - 安装不会中断原会话。请在目标客户端新建会话并调用 `cognivault.health_report`。检查实际读到的版本和数据源状态。即使版本相同，不同会话也可能使用不同资料配置。
 
 ### 离线比对
@@ -136,10 +140,10 @@ Get-Content -Raw var/health.json | python -I scripts/check_runtime.py --project 
 
 ```powershell
 uv pip uninstall --python .venv/Scripts/python.exe chatgpt-study-system-v2
-uv sync --locked --project . --no-editable
+uv sync --locked --project . --no-editable --link-mode copy
 ```
 
-两个包共用旧版启动入口和 `study-migrate` 命令。如果先装新包再删旧包，会连带删掉这些文件。可运行 `uv sync --locked --project . --no-editable --reinstall-package cognivault` 恢复。
+两个包共用旧版启动入口和 `study-migrate` 命令。如果先装新包再删旧包，会连带删掉这些文件。可运行 `uv sync --locked --project . --no-editable --link-mode copy --reinstall-package cognivault` 恢复。
 
 将客户端注册名改为 `cognivault`，启动模块改为 `cognivault.transports.mcp_stdio`，保留原数据路径和权限。Codex 项目配置生成器可迁移它能精确识别的旧注册。自定义配置、Hermes 和 WorkBuddy 需要手动更新。旧模块 `chatgpt_study_system.transports.mcp_stdio` 仅保留启动兼容性，其他旧 Python 接口已停止支持。
 

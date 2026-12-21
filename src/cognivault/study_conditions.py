@@ -11,7 +11,7 @@ _QUANTITIES = (
     "温度", "水量", "压强", "气压", "体积", "浓度", "质量", "密度", "湿度", "风速",
     "电压", "电流", "电阻", "功率", "频率", "振幅", "音调", "响度", "拉力", "速度",
     "周期", "半径", "直径", "长度", "面积", "价格", "收入", "成本", "产量",
-    "线速度", "角速度", "方差", "标准差", "平均数", "中位数",
+    "深度", "高度", "速率", "利润", "费用", "线速度", "角速度", "方差", "标准差", "平均数", "中位数",
 )
 _Q = "(?:" + "|".join(_QUANTITIES) + ")"
 _NAME = re.compile(_Q)
@@ -40,10 +40,10 @@ _DIGITS = str.maketrans("零一二三四五六七八九", "0123456789")
 _SEASON = re.compile(r"春分|秋分|夏至|冬至")
 _QUOTED = re.compile(r'[“「『《"]([^”」』》"\n]{2,60})[”」』》"]')
 _ENGLISH = re.compile(r"(?<![a-z])[a-z]{2,}(?: +[a-z]{2,})+(?![a-z])")
-_UNITS = (r"摄氏度|°c|度|千米|公里|厘米|毫米|米|秒钟?|分钟|小时|千克|公斤|毫克|克|"
+_UNITS = (r"摄氏度|°c|度|千米|公里|厘米|毫米|米|毫秒|秒钟?|分钟|小时|千克|公斤|毫克|克|"
           r"毫升|升|千瓦|瓦|伏特|安培|焦耳|字节|元|%")
 _MEASUREMENT = re.compile(
-    rf"(?<![\d.])(-?\d+(?:\.\d+)?|[零一二三四五六七八九十百千万点两]+?)\s*({_UNITS})")
+    rf"(?<![\d.几少])(-?\d+(?:\.\d+)?|[零一二三四五六七八九十百千万点两]+?)\s*({_UNITS})")
 _REQUESTED_UNIT = re.compile(rf"(?:多少|几)\s*({_UNITS})")
 _UNIT_ALIASES = {"摄氏度": "度", "°c": "度", "秒钟": "秒", "公斤": "千克", "公里": "千米"}
 _PROPERTY = re.compile(r"(没有|不含有?|含有|具有|存在|不存在)([\u3400-\u9fff]{2,4})")
@@ -53,6 +53,50 @@ _OPERATIONS = (
     re.compile(r"乘以|乘上|扩大到|缩小到|除以"),
     re.compile(r"加上|减去|增加同样|减少同样|加同一个|减同一个"),
 )
+
+
+# A time, named group or statistic can change the answer even when most
+# words are identical. Demote incomplete matches; a conversion or deduction
+# may still be possible. These checks never promote a passage to evidence.
+_SCOPE = re.compile(
+    r"(?<!\d)\d{4}年|(?:[一二三四五六七八九十]{1,2}|(?<!\d)\d{1,2})月份?"
+    r"|(?:周|星期|礼拜)[一二三四五六日天]|[春夏秋冬]季"
+    r"|[甲乙丙丁戊己庚辛壬癸](?:组|队|班|瓶|校|车)|[东西南北]侧"
+    r"|最高|最低|最大|最小|平均|中位数"
+)
+_FOCUS = re.compile(rf"({_Q})(?:又|各|分别)?(?:为|是|有|相差|等于)?(?:多少|几|多大|多高)")
+_QUESTION = re.compile(r"多少|哪(?!儿)|(?<!为)什么|谁|几[个种条次名分秒处]")
+_FILLER = re.compile(r"为什么|什么|多少|哪一?|几[个种条次名处分秒]|[的了是在有和与就中把对又还都这那吗呢么啊着]")
+
+
+_STATS = {"最大", "最小", "平均", "中位数"}
+
+
+def _scope(text: str) -> set[str]:
+    tags = set()
+    for tag in _SCOPE.findall(text):
+        tag = tag.replace("星期", "周").replace("礼拜", "周").replace("周天", "周日")
+        if tag.endswith(("月", "月份")):
+            tag = _digits(tag.rstrip("份月")) + "月"
+        tags.add({"最低": "最小", "最高": "最大"}.get(tag, tag))
+    return tags
+
+
+def _unmatched_question(text: str, passage: str) -> bool:
+    # Long contextual questions can score highly on the introduction alone.
+    # Check the actual question separately, ignoring common function words.
+    # Only score the final clause of a sentence. A following explanation
+    # may supply the anchor missing from a subordinate clause.
+    for sentence in re.split(r"[。；;？?！!]", text):
+        _, separator, clause = sentence.replace(",", "，").rpartition("，")
+        if not separator:
+            continue
+        if not _QUESTION.search(clause):
+            continue
+        focus = set(re.findall(r"[\u3400-\u9fff]", _FILLER.sub("", clause)))
+        if len(focus) >= 9 and len(focus.intersection(passage)) * 3 < len(focus):
+            return True
+    return False
 
 
 def _digits(text: str) -> str:
@@ -116,6 +160,8 @@ class QuestionConditions:
     measurements: dict[str, set[str]]
     units: frozenset[str]
     literals: frozenset[str]
+    query: str
+    scope: frozenset[str]
 
     @classmethod
     def parse(cls, query: str):
@@ -124,7 +170,7 @@ class QuestionConditions:
         query = unicodedata.normalize("NFKC", query).replace("水温", "温度")
         premise = _QUESTION_CLAUSE.sub("", query)
         changes, controls = _changed(premise), _fixed(premise)
-        targets = set(_OUTCOME.findall(query))
+        targets = set(_OUTCOME.findall(query)) | set(_FOCUS.findall(query))
         for pair in _RELATION.findall(query):
             targets.update(pair)
         if "周期" in query:
@@ -135,7 +181,8 @@ class QuestionConditions:
             units.add("%")
         return cls(premise, frozenset(changes - controls - targets),
                    frozenset(controls - changes - targets), frozenset(targets),
-                   _ordinals(query), _measurements(query), frozenset(units), frozenset(literals))
+                   _ordinals(query), _measurements(query), frozenset(units), frozenset(literals),
+                   query, frozenset(_scope(query)))
 
     def conflicts(self, passage: str) -> bool:
         if self.dates:
@@ -165,6 +212,14 @@ class QuestionConditions:
                     or self.controls.intersection(changed - fixed))
 
     def missing_target(self, passage: str) -> bool:
+        passage = unicodedata.normalize("NFKC", passage).replace("水温", "温度")
+        if self.scope:
+            observed = _scope(passage)
+            missing = self.scope - observed
+            if missing - _STATS or (missing and observed & _STATS):
+                return True
+        if _unmatched_question(self.query, passage):
+            return True
         if self.dates:
             observed = _ordinals(passage)
             if any(unit in observed and not values.issubset(observed[unit])
@@ -179,7 +234,7 @@ class QuestionConditions:
             observed = _measurements(normalized)
             if not self.units.issubset(observed):
                 return True
-            if any(unit in observed and not values.issubset(observed[unit])
+            if any((unit in observed or self.units) and not values.issubset(observed.get(unit, set()))
                    for unit, values in self.measurements.items()):
                 return True
         scale, shift = _OPERATIONS

@@ -1,6 +1,6 @@
 # 功能与限制
 
-本页对应 [v0.14.0](releases/v0.14.0.md)。[下载发行版](https://github.com/abdullejan25-max/cognivault/releases/latest)后，先在实际使用的客户端调用 `health_report`，查看 `runtime.package_version`。如果和预期不同，按[版本核对步骤](installation.md#升级与版本核对)检查服务。
+本页对应 [v1.0.0](releases/v1.0.0.md)，参见 [1.x 兼容范围](compatibility.md)。[下载发行版](https://github.com/abdullejan25-max/cognivault/releases/latest)后，先在实际使用的客户端调用 `health_report`，查看 `runtime.package_version`。如果和预期不同，按[版本核对步骤](installation.md#升级与版本核对)检查服务。
 
 ## 现在可以做什么
 
@@ -15,8 +15,8 @@
 ## 哪些情况需要自己确认
 
 - **客户端是否连上。** Windows [项目版和用户版](installation.md)的作用范围不同。用户版为 Codex 注册只读服务，给 Hermes、WorkBuddy 生成配置示例。请在目标客户端新建会话并做一次已知内容的查询。
-- **交接能否用在自己的环境里。** v0.14.0 使用隔离的合成题，验证了 DeepSeek Harness 命令行选题、Codex 应用服务接续进度。日常桌面聊天是否加载对应服务，还要逐端确认。可参考[隔离验收方法](host-acceptance.md)。
-- **相似内容是否切题。** 可选的[本地中文语义检索](semantic-study.md)默认关闭。[两组合成题](study-review-2026-12-13.md)里，32 道缺少正确依据的题有 24 道仍返回了相近材料。这个结果只描述当时的测试集。
+- **交接能否用在自己的环境里。** [隔离实测](release-validation-1.0.md)验证了 Codex 应用服务与 Hermes 工具运行时重启后的进度回读。WorkBuddy 随附命令行验证了连接，进度只在 SDK 层回读。日常桌面聊天仍需逐端确认。
+- **相似内容是否切题。** 可选的[本地中文语义检索](semantic-study.md)默认关闭。原八组 93 道缺依据题有 33 道仍返回主结果。即使找到了原句，也要检查结论是否成立。
 - **复习建议是否合适。** 复测间隔依据固定规则计算，尚未通过长期学习效果评估。
 - **网络接入。** 目前提供本机 stdio MCP 服务。[ChatGPT 网页版与隧道](chatgpt-integration.md)仅有接入方案，没有完整联调结论。
 

@@ -2,6 +2,7 @@
 
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import tarfile
 import tomllib
 import zipfile
@@ -13,6 +14,15 @@ def archive_names(path: Path) -> list[str]:
             return archive.namelist()
     with tarfile.open(path, "r:gz") as archive:
         return archive.getnames()
+
+
+def tracked_files() -> set[str] | None:
+    # Local source archives may be built outside a checkout. Release CI always
+    # runs inside one, where untracked files must not enter either artifact.
+    if not Path(".git").exists():
+        return None
+    raw = subprocess.check_output(["git", "ls-files", "-z"])
+    return set(raw.decode("utf8").split("\0"))
 
 
 def main() -> None:
@@ -27,18 +37,29 @@ def main() -> None:
     forbidden_parts = {".hermes", ".workbuddy", ".superpowers", "StudyVault", "History", "var"}
     forbidden_names = {"config.local.toml", "config.chatgpt-readonly.local.toml", ".env"}
     forbidden_paths = {(".codex", "config.toml")}
+    tracked = tracked_files()
     for path in archives:
         names = archive_names(path)
         for name in names:
             normalized = name.replace("\\", "/")
             parts = PurePosixPath(normalized).parts
-            if PurePosixPath(normalized).is_absolute() or re.match(r"^[A-Za-z]:", normalized):
+            if ".." in parts or PurePosixPath(normalized).is_absolute() or re.match(r"^[A-Za-z]:", normalized):
                 raise SystemExit(f"absolute path in package: {path.name}")
             has_forbidden_path = any(
                 tuple(parts[index:index + len(path)]) == path
                 for path in forbidden_paths
                 for index in range(len(parts) - len(path) + 1)
             )
+            if re.search(r"\.(?:bak|sqlite3?|db|pem|key|log|token)(?:-(?:wal|shm|journal))?$", normalized, re.I):
+                raise SystemExit(f"private checkout file in package: {path.name}")
+            if tracked is not None:
+                if path.suffix == ".whl":
+                    source = None if parts[0].endswith(".dist-info") else "src/" + normalized
+                else:
+                    relative = normalized.partition("/")[2]
+                    source = None if relative == "PKG-INFO" else relative
+                if source is not None and source not in tracked:
+                    raise SystemExit(f"untracked file in package: {path.name}")
             if forbidden_names.intersection(parts) or forbidden_parts.intersection(parts) or has_forbidden_path:
                 raise SystemExit(f"private checkout file in package: {path.name}")
         if path.suffix == ".whl":

@@ -16,6 +16,7 @@ from cognivault.runtime_identity import startup_identity
 from cognivault.adapters.study_semantic import MODEL_REVISION
 
 FIXTURES = {
+    "release": "d3c272fabcc123b9d6719945ac4b23747c07e7a482d2f0183f0d9d04845fd06d",
     "blind": "de84a33754c30e27f05b85590a146ccb7e28f75f7b9b24f814f6b8f405d48031",
     "extra": "638b504914e9fbc00308e004af5596749d2e29634960a961a4f26f8cddcaf1ea",
     "final": "11ddfc3455b98672d6b17d9caeb104d45b1e609fa93d24188dad36d85c5481dd",
@@ -28,6 +29,7 @@ FIXTURES = {
 
 # Verbatim phrases from distinct notes, independent of the scored questions.
 QMD_CONTROLS = {
+    "release": ("海岛冬季盛行东北风", 5),
     "blind": ("雨后操场的积水渐渐变小", 3),
     "extra": ("英语宾语从句通常采用陈述语序", 0),
     "final": ("秦统一后在全国推行郡县制", 9),

@@ -322,3 +322,18 @@ def test_read_only_semantic_service(tmp_path, installed):
                         predicate="goal", value="study", classification="historical_statement",
                         confidence=0.9, basis="synthetic"))
     anyio.run(verify)
+
+
+@pytest.mark.parametrize("query,note,missing", [
+    ("2022年的实际收入是多少？", "2021年的实际收入为九万元。", True),
+    ("星期日最低气温是多少？", "周日最高气温达到三十度。", True),
+    ("12月份乙班平均成绩如何？", "十二月乙班平均成绩优秀。", False),
+    ("甲队跑了几千米？", "乙队跑了两千米。", True),
+    ("甲队跑了几千米？", "甲队跑了两千米。", False),
+    ("这段河道的深度是多少米？", "河道长度三百米。", True),
+    ("历史展览吸引了很多人，外国游客购买纪念品用了多少美元？",
+     "历史展览吸引了很多人，现场观众超过五百人。", True),
+])
+def test_unverified_scope_demotes_even_a_high_similarity_note(query, note, missing):
+    from cognivault.study_conditions import QuestionConditions
+    assert QuestionConditions.parse(query).missing_target(note) is missing

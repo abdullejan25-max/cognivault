@@ -57,6 +57,6 @@ Windows 用户可下载[源码压缩包](https://github.com/abdullejan25-max/cog
 
 ## 项目文档
 
-[功能与限制](docs/current-state.md) · [版本变更](CHANGELOG.md) · [升级指南](docs/installation.md#升级与版本核对) · [旧包迁移](docs/installation.md#从旧包升级) · [持续集成](https://github.com/abdullejan25-max/cognivault/actions/workflows/ci.yml?query=branch%3Amain)
+[功能与限制](docs/current-state.md) · [1.x 兼容范围](docs/compatibility.md) · [版本变更](CHANGELOG.md) · [升级指南](docs/installation.md#升级与版本核对) · [旧包迁移](docs/installation.md#从旧包升级) · [持续集成](https://github.com/abdullejan25-max/cognivault/actions/workflows/ci.yml?query=branch%3Amain)
 
 项目采用 [Apache-2.0](LICENSE) 许可证。可选组件的许可条件见[依赖说明](docs/license-audit.md)。

@@ -49,7 +49,7 @@ def test_holdouts_are_balanced_and_questions_are_new(monkeypatch):
 
     used = {q for suite in ("blind", "extra", "final", "transfer", "contrast", "audit")
             for q, _ in frozen_suite(suite)[1]}
-    for suite in ("pilot", "sealed"):
+    for suite in ("pilot", "sealed", "release"):
         notes, cases = frozen_suite(suite)
         assert len(notes) == 16 and len(cases) == 32
         assert sorted(i for _, i in cases if i is not None) == list(range(16))
@@ -58,7 +58,7 @@ def test_holdouts_are_balanced_and_questions_are_new(monkeypatch):
         used.update(questions)
 
 
-@pytest.mark.parametrize("suite", ["blind", "extra", "final", "transfer", "contrast", "audit", "pilot", "sealed"])
+@pytest.mark.parametrize("suite", ["blind", "extra", "final", "transfer", "contrast", "audit", "pilot", "sealed", "release"])
 def test_qmd_control_follows_scored_questions_on_the_same_gateway(suite, monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "scripts"))
     import evaluate_semantic as evaluation

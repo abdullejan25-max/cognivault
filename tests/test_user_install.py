@@ -170,6 +170,7 @@ def test_upgrade_keeps_managed_profile_or_stops(tmp_path, installer, monkeypatch
             config.write_bytes(original + b"# concurrent change\n")
         return tmp_path / "updated"
     monkeypatch.setattr(installer, "prepare_runtime", prepare)
+    monkeypatch.setattr(installer, "validate_profile", lambda python, profile: None)
     flags = {"explicit": ["--profile", str(new)], "none": ["--host", "none"]}
     monkeypatch.setattr(sys, "argv", ["install_user.py", *flags.get(scenario, [])])
     if scenario == "missing":
@@ -201,3 +202,23 @@ def test_ready_runtime_with_same_version_but_wrong_code_is_not_selected(tmp_path
     with pytest.raises(ValueError, match="代码"):
         installer.prepare_runtime(tmp_path, "uv", "0.10.1")
     assert not list(tmp_path.rglob("cognivault.ready"))
+
+
+def test_invalid_backend_cannot_replace_managed_host(tmp_path, installer, monkeypatch):
+    import sys
+    home = tmp_path / "client"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    config = home / "config.toml"
+    profile = tmp_path / "previous.toml"
+    profile.write_text('[gateway]\nversion="0.14.0"\n[study]\nbackend="unknown"\n'
+                       '[history]\nbackend="not_configured"\n', encoding="utf8")
+    installer.register_codex(config, installer.launch(tmp_path / "previous", profile))
+    before = config.read_bytes()
+    monkeypatch.setattr(installer, "prepare_runtime", lambda *a, **kw: Path(sys.executable))
+    monkeypatch.setattr(sys, "argv", ["install_user.py"])
+    with pytest.raises(ValueError, match="原注册未切换"):
+        installer.main()
+    assert config.read_bytes() == before
+    assert not list(tmp_path.rglob("workbuddy.json"))
